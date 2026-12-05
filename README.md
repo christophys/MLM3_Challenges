@@ -78,7 +78,7 @@ Every notebook has two parts:
 ```sh
 git clone https://github.com/christophys/MLM3_Challenges && cd MLM3_Challenges
 pip install -r requirements.txt
-git clone -b challenge-column-reverse-engineering https://github.com/ben-mengz/EDMORE ../EDMORE
+git clone https://github.com/ben-mengz/EDMORE ../EDMORE
 export EDMORE=$PWD/../EDMORE                                   # or keep EDMORE next to this repository
 python -m pytest tests -q                                       # about 50 s
 ```
@@ -89,8 +89,7 @@ The harnesses import EDMORE's code (`mlm3/edmore.py` finds it):
 - the TEM twin with the hidden column and the multiscale specimens (`vendor/talos-twin/tem_twin3`);
 - the SEM twin with the emtwin column (`vendor/sem-twin/sem_twin`).
 
-Until EDMORE pull request #3 (emtwin in EDMORE) is merged into main, use the branch
-`challenge-column-reverse-engineering`. For the twins themselves:
+All of this is on EDMORE's main branch. For the twins themselves:
 
 - Start EDMORE and open the twins: the TEM twin listens on port 7524, the SEM twin on 8300.
 - Without the app: run `python -m tem_twin3 --headless` in `vendor/talos-twin`, or `python -m sem_twin` in

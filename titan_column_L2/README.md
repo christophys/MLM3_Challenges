@@ -29,11 +29,10 @@ pip install -r requirements.txt
 
 Everything runs on **EDMORE** (https://github.com/ben-mengz/EDMORE), the Microscopy Hackathon 3 desktop app:
 the harnesses import its emtwin (`vendor/emtwin`), its TEM twin with the hidden column (`vendor/talos-twin`) and
-its SEM twin with the emtwin column (`vendor/sem-twin`). Until the emtwin pull request (#3) is merged into EDMORE's
-main branch, use the branch `challenge-column-reverse-engineering`:
+its SEM twin with the emtwin column (`vendor/sem-twin`). Use EDMORE's main branch:
 
 ```sh
-git clone -b challenge-column-reverse-engineering https://github.com/ben-mengz/EDMORE
+git clone https://github.com/ben-mengz/EDMORE
 export EDMORE=$PWD/EDMORE                 # or keep EDMORE next to this repository
 ```
 

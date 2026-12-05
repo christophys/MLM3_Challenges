@@ -3,8 +3,7 @@
 The challenge harnesses use EDMORE's own code: emtwin (vendor/emtwin), the TEM twin with its column oracle and
 multiscale specimens (vendor/talos-twin/tem_twin3) and the GeminiSEM twin with its emtwin column
 (vendor/sem-twin/sem_twin). Search order: the folder in the environment variable EDMORE; a folder EDMORE or edmore
-next to this repository. Use the branch with emtwin in EDMORE (pull request #3, branch emtwin-in-edmore, also in
-challenge-column-reverse-engineering) until it is merged into main.
+next to this repository. Use EDMORE's main branch.
 """
 from __future__ import annotations
 
@@ -22,7 +21,7 @@ def root() -> Path:
             return Path(c).resolve()
     raise ImportError(
         "EDMORE not found (with emtwin in vendor/emtwin). Clone it next to this repository or set EDMORE:\n"
-        "  git clone -b challenge-column-reverse-engineering https://github.com/ben-mengz/EDMORE\n"
+        "  git clone https://github.com/ben-mengz/EDMORE\n"
         "  export EDMORE=/path/to/EDMORE")
 
 

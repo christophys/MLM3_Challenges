@@ -78,11 +78,11 @@ alignment state and drift. A model that also handles those is welcome.
 ```sh
 git clone https://github.com/christophys/MLM3_Challenges && cd MLM3_Challenges
 pip install -r requirements.txt
-git clone -b challenge-column-reverse-engineering https://github.com/ben-mengz/EDMORE ../EDMORE   # or set $EDMORE
+git clone https://github.com/ben-mengz/EDMORE ../EDMORE   # or set $EDMORE
 ```
 
 Everything runs on EDMORE's twins: the TEM twin with its multiscale specimens and free lens control, and the
-GeminiSEM twin. Until EDMORE pull request #3 is merged into main, use the branch `challenge-column-reverse-engineering`.
+GeminiSEM twin, all on EDMORE's main branch.
 Start the TEM twin in the EDMORE app (TEM card → Open twin; AutoScript on port 7524), or without the app:
 `python -m tem_twin3 --headless` in `EDMORE/vendor/talos-twin`. On a machine with 8 GB of memory, start it with
 `TEM_TWIN_WAVE_CACHE=1`: an atomic-level frame needs 2-6 GB.
