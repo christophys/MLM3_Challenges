@@ -19,4 +19,4 @@ cd EDMORE
 git am /path/to/MLM3_Challenges/EDMORE_patch/0001-Challenge-2.4-kit-column-reverse-engineering-hidden-.patch
 ```
 
-The folder imports emtwin (GPL-3.0) and is therefore offered under GPL-3.0.
+This patch is historical: the kit is now in EDMORE (branch `challenge-column-reverse-engineering`). Like all of EDMORE, emtwin included, it is under the Apache License 2.0.
