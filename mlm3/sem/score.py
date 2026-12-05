@@ -28,8 +28,11 @@ S1_TASKS = {
     "S1-c": dict(eht_kv=15.0, target_nm=10.0, store=2),
 }
 S2_TASKS = {
-    "S2-a": dict(eht_kv=15.0, target_nm=100.0, store=1, mag=20000.0),    # 50 um field, 98 nm pixels
-    "S2-b": dict(eht_kv=5.0, target_nm=50.0, store=0, mag=40000.0),      # 25 um field, 24.5 nm pixels
+    # depth of field (15 kV / 5 kV, 20 / 10 / 7 um aperture) is smaller than the relief of the field: it matters
+    "S2-a": dict(eht_kv=15.0, target_nm=25.0, store=2, mag=40000.0, specimen="tin_balls"),   # 25 um, 12.2 nm px; DOF ~4/8/12 um, relief ~6-9 um
+    "S2-b": dict(eht_kv=5.0, target_nm=15.0, store=2, mag=80000.0, specimen="tin_balls"),    # 12.5 um, 6.1 nm px; DOF ~2/4/6 um, relief ~2-7 um
+    "S2-c": dict(eht_kv=15.0, target_nm=200.0, store=2, mag=5000.0, specimen="paper"),       # 201 um, 98 nm px; DOF ~33/65/93 um, relief ~70 um
+    "S2-d": dict(eht_kv=5.0, target_nm=50.0, store=2, mag=20000.0, specimen="paper"),        # 50 um, 24.5 nm px; DOF ~7/13/19 um, relief ~60 um
 }
 
 

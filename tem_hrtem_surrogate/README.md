@@ -25,12 +25,12 @@ def enhance(image: np.ndarray, meta: dict) -> np.ndarray:
   (`twin.fullsim`), which images a reference crystal and not the multiscale specimens.
 * **Input** `image`: the 530 000× image of the specimen (relative intensity, vacuum = 1), with shot noise at
   200 electrons/Å^2.
-* **Input** `meta`: `sample` (one of the 16 example specimens), stage `x_nm`, `y_nm`, `kv` 300, `cs_mm` 1.2,
+* **Input** `meta`: `sample` (one of the 17 example specimens), stage `x_nm`, `y_nm`, `kv` 300, `cs_mm` 1.2,
   `defocus_nm` (Scherzer, −58 nm), `alpha_mrad`, `cc_mm`, `dE_eV`, `dose_e_per_A2`, `px_nm`, `field_nm`, and the target's
   `target_mag`, `target_field_nm`, `target_px_nm`, `target_n`.
 * **Output:** the predicted noise-free 660 000× image, 1024 × 1024, centred on the same specimen point (the central
   80.8 % of the input field).
-* **Specimens:** all 16 example multiscale specimens of the twin (`twin.mexamples`). Particles, nanotubes, needles
+* **Specimens:** all 17 example multiscale specimens of the twin (`twin.mexamples`). Particles, nanotubes, needles
   and prisms on holey and lacey carbon; a powder; a Si wedge with dislocations; ion-milled SrTiO3; a glued Si
   bicrystal; amorphous SiN and nanocrystalline carbon; a metallic glass; an HEA film; a Si3N4 ceramic; a steel with
   P segregation. **A model that covers only some of them scores lower:** every specimen counts with the same weight,
@@ -42,7 +42,7 @@ def enhance(image: np.ndarray, meta: dict) -> np.ndarray:
 * **Improvement.** It is measured against the input upsampled to the target grid (cubic, `hrtem.baseline`), as a
   fraction of what is possible up to the target's information limit (`k_max`, here the Nyquist frequency,
   5.7 nm⁻¹): `(k_solution − k_input) / (k_max − k_input)`, clipped to [−1, 1].
-* **Total.** The score is the mean over the 16 specimens of the mean over their test positions; negative
+* **Total.** The score is the mean over the 17 specimens of the mean over their test positions; negative
   specimen means count as 0.
 * **Test set.** The test routine draws, from a seed, reproducible random positions on every specimen: the centre
   of a random particle (3-80 nm) within 3 µm of the grid centre, or a random point with specimen in the field. The
@@ -52,6 +52,10 @@ def enhance(image: np.ndarray, meta: dict) -> np.ndarray:
 **Files:**
 * [example.ipynb](example.ipynb): input/target pairs, the FRC, the scoring, and the same pair from the running twin
   through AutoScript (two magnifications, specimen positions).
+* [make_training_set.ipynb](make_training_set.ipynb) generates a training set of input/target pairs. It covers all
+  17 examples, several specimen seeds and positions, defocus, tilt and dose, and writes them as NeXus NXem files with
+  the sample type and imaging conditions in the metadata, ready for upload to NOMAD. The pre-computed set will be
+  linked here; `mlm3.hrtem_dataset.read_nxem(path)` reads one file.
 * [baseline_solution.py](baseline_solution.py): cubic upsampling, which scores 0.
 * `mlm3/hrtem.py`: the data generator (`make_pair`, `image`, `test_set`) and the test routine (`evaluate`, `main`).
 
@@ -89,7 +93,7 @@ calls, which stand for what you do at the real microscope's console (loading a s
 |---|---|
 | connect | `m = TemMicroscopeClient(); m.connect("127.0.0.1", 7524)` |
 | specimen holder in, vacuum, beam | `cfg.get_value("twin.holder=in")`; wait for `m.vacuum.state == "Ready"`; `m.vacuum.column_valves.open()`; `m.optics.unblank()` |
-| choose a multiscale specimen | `json.loads(cfg.get_value("twin.mexamples"))` (16 names); `cfg.get_value("twin.msample=Au_on_holey_carbon")` |
+| choose a multiscale specimen | `json.loads(cfg.get_value("twin.mexamples"))` (17 names); `cfg.get_value("twin.msample=Au_on_holey_carbon")` |
 | stage | `m.specimen.stage.absolute_move(StagePosition(x=1e-6, y=-2e-6))` (m); `StagePosition(a=math.radians(5))` (tilt alpha; beta `b`); `m.specimen.stage.position` |
 | magnification | `mags = list(m.optics.magnification.available_values)`; `m.optics.magnification.value = next(v for v in mags if v.nominal == 660000)` |
 | focus | `m.optics.focusing.tem.defocus = -60e-9` (m) |

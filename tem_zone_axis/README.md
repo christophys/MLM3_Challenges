@@ -3,7 +3,7 @@
 ML in Microscopy Hackathon 3 (HU Berlin site) · Christoph Koch, Manish Kumar, Meng Zhao
 
 **Task.** Write an autonomous procedure for EDMORE's TEM twin that works only with vendor AutoScript calls and the
-images the twin returns. For any of the twin's first nine example specimens it must:
+images the twin returns. For any of the twin's particle specimens it must:
 
 1. find a particle (or crystal region) suitable for HRTEM;
 2. find the eucentric height. The column starts with a hidden eucentric-height error, so the particle walks sideways
@@ -12,9 +12,24 @@ images the twin returns. For any of the twin's first nine example specimens it m
    mechanical backlash: a reversing tilt loses 0.02-0.08°, and a reversing x/y move 7-17 nm;
 4. record HRTEM images of the particle at the zone axis into a folder.
 
-The nine specimens are `Au_on_holey_carbon`, `MgO_cubes_on_lacey`, `FeOx_core_shell`, `nanotubes_on_lacey`,
-`needles_on_holey`, `Ag_nanoprisms`, `MgO_Au_ZnO_powder`, `Si_wedge_dislocations` and `SrTiO3_ion_milled`. The
-mode is TEM; STEM is welcome where its frames are fast enough.
+The specimens are all of the twin's particle examples (`za.SAMPLES`):
+
+- `Au_on_holey_carbon`
+- `MgO_cubes_on_lacey`
+- `MgO_small_cubes` (MgO cubes of at most 20 nm; the demo uses this one)
+- `FeOx_core_shell`
+- `nanotubes_on_lacey`
+- `needles_on_holey`
+- `Ag_nanoprisms`
+- `MgO_Au_ZnO_powder`
+
+Single crystals, films and polycrystals are not part of this challenge. The mode is TEM; STEM is welcome where its
+frames are fast enough.
+
+**Memory.** The twin computes each HRTEM frame at 660 kx with its own multislice, over a window enlarged by the
+instrument's image rotation. That takes about 5.5 GB in the twin, more for large particles (Ag prisms of 60 nm, ZnO
+needles, Au clusters). Use a machine with 16 GB, and start the twin with `TEM_TWIN_LEAN=1` so that its live page
+never computes atoms in parallel. The small MgO cubes of the demo keep the frames fast (10-20 s).
 
 **Interface.** A Python file with
 
@@ -36,7 +51,7 @@ The test (`python -m mlm3.zone_axis your_solution.py`) prepares each specimen be
 * at least one HRTEM image must be written;
 * `score = found × images × max(0, 1 − θ / 10 mrad) / (1 + wall time / 1800 s)`.
 
-The total is the mean over the nine specimens. Also reported: the eucentric-height error at the start and at the
+The total is the mean over the specimens. Also reported: the eucentric-height error at the start and at the
 end, the tilts, and the zone axis reached.
 
 **Files:**
@@ -47,7 +62,7 @@ end, the tilts, and the zone axis reached.
 
 ```sh
 python -m mlm3.zone_axis tem_zone_axis/example_solution.py --samples Au_on_holey_carbon   # practice
-python -m mlm3.zone_axis my_solution.py --seed 2026                                        # all nine
+python -m mlm3.zone_axis my_solution.py --seed 2026                                        # all specimens
 ```
 
 ## Setting up
@@ -73,7 +88,7 @@ calls, which stand for what you do at the real microscope's console (loading a s
 |---|---|
 | connect | `m = TemMicroscopeClient(); m.connect("127.0.0.1", 7524)` |
 | specimen holder in, vacuum, beam | `cfg.get_value("twin.holder=in")`; wait for `m.vacuum.state == "Ready"`; `m.vacuum.column_valves.open()`; `m.optics.unblank()` |
-| choose a multiscale specimen | `json.loads(cfg.get_value("twin.mexamples"))` (16 names); `cfg.get_value("twin.msample=Au_on_holey_carbon")` |
+| choose a multiscale specimen | `json.loads(cfg.get_value("twin.mexamples"))` (17 names); `cfg.get_value("twin.msample=Au_on_holey_carbon")` |
 | stage | `m.specimen.stage.absolute_move(StagePosition(x=1e-6, y=-2e-6))` (m); `StagePosition(a=math.radians(5))` (tilt alpha; beta `b`); `m.specimen.stage.position` |
 | magnification | `mags = list(m.optics.magnification.available_values)`; `m.optics.magnification.value = next(v for v in mags if v.nominal == 660000)` |
 | focus | `m.optics.focusing.tem.defocus = -60e-9` (m) |

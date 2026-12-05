@@ -55,12 +55,14 @@ MAX_FINE = 2048                                   # largest render grid per side
 
 
 class GeminiSEM:
-    """The microscope. ``task``: "S1" (flat gold on carbon) or "S2" (3-D tin balls on silicon)."""
+    """The microscope. ``task``: "S1" (gold on carbon) or "S2" (3-D surface: tin balls by default). ``specimen``: one
+    of specimen.KINDS: the SEM twin's stubs "gold_on_carbon", "tin_balls", "paper", "calibration_grid" (the same
+    samples as EDMORE's SEM twin for the same seed), or the harness's older "tin_balls_3d"."""
 
-    def __init__(self, task="S1", seed=1, drift=True, column: Optional[GeminiColumn] = None):
+    def __init__(self, task="S1", seed=1, drift=True, column: Optional[GeminiColumn] = None, specimen=None):
         self.task, self.seed = task, int(seed)
         self.col = column or GeminiColumn()
-        self.specimen = Specimen("gold_on_carbon" if task == "S1" else "tin_balls_3d", seed)
+        self.specimen = Specimen(specimen or ("gold_on_carbon" if task == "S1" else "tin_balls"), seed)
         r = np.random.default_rng(1000 + self.seed)
         self._focus_offset_mm = float(r.normal(0, 0.004))          # WD read-back error
         self._astig_um = np.array(SEMCAL["stig_residual_um"]) * r.uniform(0.5, 1.5, 2) * r.choice([-1, 1], 2)
@@ -237,6 +239,8 @@ class GeminiSEM:
         margin_um = 2 * d0 + float(np.abs(drift_um).max(initial=0)) + 4 * px_um
         mpx = int(math.ceil(margin_um / f))
         nxf, nyf = W * s + 2 * mpx, H * s + 2 * mpx
+        self.specimen.kv = self.eht_kv
+        self.specimen.detail_nm = px_um * 1e3
         maps = self.specimen.render(xc, yc, f, nxf, nyf)
         # defocus of every grid point (m): focus WD minus surface WD
         wd_surf_mm = self.stage_wd_mm() - maps["h"] * 1e-3
@@ -292,10 +296,21 @@ class GeminiSEM:
                                                                     np.clip(np.round(cols).astype(int), 0, nxf - 1)],
                           probe_d50_nm_in_focus=d0 * 1e3, probe_d50_nm_median=d_px, probe=p, scan=si, astig_m=astig)
         fov_nm2 = (si["field_width_um"] * 1e3) * (si["field_width_um"] * 1e3 * H / W)
-        return dict(image=img, pixel_size_nm=si["pixel_size_nm"], dwell_s=si["dwell_s"], line_avg=self.line_avg,
+        display = self._display(img, n_inc * eff) if self.detector != "aBSD" else None
+        return dict(image=img, display=display, pixel_size_nm=si["pixel_size_nm"], dwell_s=si["dwell_s"], line_avg=self.line_avg,
                     frame_time_s=si["frame_time_s"], probe_current_A=p["current_A"], detector=self.detector,
                     dose_e_per_nm2=p["current_A"] * si["frame_time_s"] / E / fov_nm2, clock_s=self.clock_s,
                     wd_mm=self.get_wd(), eht_kv=self.eht_kv)
+
+    def _display(self, counts, per_unit_yield):
+        """The image as SmartSEM (and the SEM twin) would show it at brightness = contrast = 50 %: the yield scaled so
+        that the reference material reads dark grey (the twin's imaging._to8). ``image`` stays the electron counts."""
+        from .. import edmore
+        edmore.setup()
+        from sem_twin import imaging as timg
+        y = np.asarray(counts, float) / max(per_unit_yield, 1e-12)
+        g = y * (0.3 / timg.reference_level(self.detector if self.detector in ("InLens", "SE2") else "InLens", self.eht_kv))
+        return (np.clip(0.5 + (g - 0.4) * 1.2, 0, 1) * 255 + 0.5).astype(np.uint8)
 
     # ------------------------------------------------------------------ practice seeds only
     def truth(self, allow=False):

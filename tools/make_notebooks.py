@@ -260,26 +260,42 @@ except Exception as ex:
 """
 
 SEM_TWIN_IMAGE = r"""
+# the twin's holder: stub -> (stage x in m, a magnification that suits it, focus above the stub surface in m)
+STUBS = {"calibration_grid": (0.045, 5000, 0.0), "tin_balls": (0.065, 2000, 0.0),
+         "gold_on_carbon": (0.085, 50000, 0.0), "paper": (0.105, 2500, 30e-6)}
 if twin is not None:
+    stub_x, twin_mag, above = STUBS[TWIN_SAMPLE]
+    stub_y = 0.065
+    if TWIN_AT is not None:
+        stub_x, stub_y = TWIN_AT
+    twin_mag = TWIN_MAG or twin_mag
+    twin_kv = TWIN_KV or 15.0
+    if TWIN_SEED is not None:
+        twin.TwinSet("specimen_seed", TWIN_SEED)       # another sample of the same kind (twin only)
     Z_TOP = 47.3248e-3                  # calibrated stage Z of the specimen surface at WD 0 (EDMORE calibration)
     z = 41.5e-3                         # stage Z (max 41.92 mm): specimen at about WD 5.8 mm
-    twin.MoveStage(STUB_X, 0.065, z, 0.0, 0.0, 0.0)               # metres; the stub of the specimen
+    twin.Execute("CMD_BEAM_ON"); twin.Set("DP_COLUMN_CHAMBER_VALVE", 1)     # EHT on, gun valve open
+    t0 = time.time()
+    while twin.Get("DP_RUNUPSTATE", 0)[1] != "Beam On" and time.time() - t0 < 120:   # wait for the run-up
+        time.sleep(0.5)
+    twin.MoveStage(stub_x, stub_y, z, 0.0, 0.0, 0.0)                       # metres; the stub of the specimen
     time.sleep(0.5); t0 = time.time()
     while twin.Get("DP_STAGE_IS", 0)[1] != "Idle" and time.time() - t0 < 60:
         time.sleep(0.3)
-    twin.Set("AP_MANUALKV", 15000.0); twin.Set("AP_MAG", float(TWIN_MAG)); twin.Set("DP_IMAGE_STORE", "1024 * 768")
-    twin.Set("AP_WD", Z_TOP - z)        # focus near the specimen first: autofocus only searches a narrow range
-    twin.Execute("CMD_SCANRATE5"); twin.Execute("CMD_AUTO_FOCUS_FINE"); time.sleep(0.3)
+    twin.Set("AP_MANUALKV", twin_kv * 1e3); twin.Set("AP_MAG", float(twin_mag)); twin.Set("DP_IMAGE_STORE", "1024 * 768")
+    twin.Set("AP_WD", Z_TOP - z - above)  # focus near the specimen first: autofocus only searches a narrow range
+    twin.Execute("CMD_SCANRATE5"); twin.Execute("CMD_AUTO_FOCUS_COARSE" if above else "CMD_AUTO_FOCUS_FINE"); time.sleep(0.3)
     while twin.Get("DP_AUTO_FN_STATUS", 0)[1] != "Idle":
         time.sleep(0.3)
+    time.sleep(8)                       # a full frame at the new focus
     twin.Execute("CMD_FREEZE_ALL"); time.sleep(1)
     out = str(Path.cwd() / "sem_twin_grab.tif")
     t0 = time.time(); twin.Grab(0, 0, 1024, 768, 0, out); twin.Execute("CMD_UNFREEZE_ALL")
     from PIL import Image
     im = np.array(Image.open(out))
-    print("grabbed in %.1f s, WD %.3f mm, probe current %.2f nA" % (time.time() - t0, twin.Get("AP_WD", 0)[1] * 1e3,
-                                                                  twin.Get("AP_IPROBE", 0)[1] * 1e9))
-    plt.figure(figsize=(6, 4.5)); plt.imshow(im, cmap="gray"); plt.title("EDMORE SEM twin"); plt.axis("off"); plt.show()
+    print("%s: grabbed in %.1f s, mag %.0f, WD %.3f mm, probe current %.2f nA" % (
+        TWIN_SAMPLE, time.time() - t0, twin.Get("AP_MAG", 0)[1], twin.Get("AP_WD", 0)[1] * 1e3, twin.Get("AP_IPROBE", 0)[1] * 1e9))
+    plt.figure(figsize=(7, 5.2)); plt.imshow(im, cmap="gray", vmin=0, vmax=255); plt.title("EDMORE SEM twin: " + TWIN_SAMPLE); plt.axis("off"); plt.show()
 """
 
 
@@ -362,41 +378,89 @@ shot = sem.acquire()
 print("stigmators", best_s, "| pixel %.2f nm, dwell %.1f us, frame %.2f s, dose %.0f e/nm^2" % (
     shot["pixel_size_nm"], shot["dwell_s"] * 1e6, shot["frame_time_s"], shot["dose_e_per_nm2"]))
 print(score_s1(sem, shot, "S1-a"))
-plt.figure(figsize=(7, 5.2)); plt.imshow(shot["image"], cmap="gray"); plt.title("S1-a candidate"); plt.axis("off"); plt.show()
+plt.figure(figsize=(7, 5.2)); plt.imshow(shot["display"], cmap="gray", vmin=0, vmax=255); plt.title("S1-a candidate (as SmartSEM shows it)"); plt.axis("off"); plt.show()
 """),
             ("md", """
-This simple baseline gets close (about 2.7 nm against the 2 nm target, with a 0.3 µm focus grid and a coarse
-stigmator grid): finer focus and stigmator searches, a better choice of condenser and aperture, and less instrument
-time are what your tool has to add.
+This simple baseline reaches about 5 nm against the 2 nm target. Its 0.3 µm focus grid alone leaves up to 0.15 µm
+of defocus, which widens a probe with an 8.7 mrad convergence angle by about 2 α Δz = 2.6 nm, and the stigmator grid
+is coarse. A finer focus search (e.g. a parabola fit through the sharpness values), a finer stigmator search, a better
+choice of condenser and aperture, and less instrument time are what your tool has to add.
 
 **Computation time** of the harness: about 1-2 s per 1024 × 768 frame of this flat specimen, plus about 0.5 s the
 first time a new high tension / condenser combination is ray traced. The *instrument* time that the score counts is
 `sem.clock_s` (frame times, stage moves, high-tension changes).
 
+The horizontal tearing in the candidate is drift during its 20 s frame (8 nm/√s random walk, measured on the
+instrument). Faster scans with line or frame averaging, or drift correction between frames, avoid it.
+
 ## Part B: the SEM twin in EDMORE
 
-The same instrument through the SmartSEM Remote API: go to the Au-nanoparticle stub, set the beam, autofocus and grab
-a frame. Skipped when no SEM twin is running.
+The same instrument through the SmartSEM Remote API. The cell goes to the place of the S1-a candidate on the twin's
+gold-on-carbon stub, with the same specimen seed, magnification and high tension. It then switches the beam on,
+autofocuses and grabs a frame. Skipped when no SEM twin is running.
+
+**Challenge harness and SEM twin.** They share the specimens, the contrast model and the probe-forming column, so the
+same place looks the same. The twin's frame is turned by its calibrated scan rotation (about 171°) and moved by its
+stage error, a few µm.
+
+- **The harness** is for the scored tasks. It has free lens control, every pixel blurred at its own defocus, a hidden
+  truth per seed, an instrument clock and drift during the frame.
+- **The twin** stands in for the real microscope. It offers only the SmartSEM API, which it answers as the physical
+  instrument does, with a live page and one point-spread function per frame.
+
+See the README.
 """),
             ("code", SEM_TWIN),
-            ("code", "STUB_X, TWIN_MAG = 0.085, 50000          # Au nanoparticles on carbon\n" + SEM_TWIN_IMAGE),
+            ("code", 'TWIN_SAMPLE = "gold_on_carbon"   # stub: calibration_grid, tin_balls, gold_on_carbon or paper\n'
+                     'SAME_AS_HARNESS = True           # the place, seed, magnification and kV of the S1-a candidate\n'
+                     'TWIN_SEED = sem.seed if SAME_AS_HARNESS else None\n'
+                     'from mlm3.sem.specimen import TWIN_STUBS\n'
+                     'TWIN_AT = ((TWIN_STUBS[TWIN_SAMPLE] + sem.stage["x_mm"] - sem._specimen_origin[0]) * 1e-3,\n'
+                     '           (65.0 + sem.stage["y_mm"] - sem._specimen_origin[1]) * 1e-3) if SAME_AS_HARNESS else None\n'
+                     'TWIN_MAG, TWIN_KV = (sem.mag, sem.eht_kv) if SAME_AS_HARNESS else (None, None)\n' + SEM_TWIN_IMAGE),
         ]
     else:
         body = [
             ("md", """
 # GeminiSEM: in focus everywhere on a 3-D surface (example)
 
-**Part A** uses the challenge harness: the 3-D field and its height range, depth of field against aperture, a focus
-stack with height from focus, the four segments of the annular backscatter detector and their gain calibration, and
-the score. **Part B** shows the tin-ball stub of the SEM twin in EDMORE.
+**Part A** uses the challenge harness:
+
+- the 3-D field and its height range;
+- depth of field against aperture;
+- a focus stack with height from focus;
+- the four segments of the annular backscatter detector and their gain calibration;
+- the score;
+- training data from the microscope.
+
+**Part B** shows the SEM twin in EDMORE.
+
+Choose the **specimen** at the top of each part:
+
+- Part A: `tin_balls` or `paper` (handmade silk paper). These are the SEM twin's own specimens, so the same seed gives
+  the same sample in the harness and in the twin.
+- Part B: one of the twin's four stubs (calibration grid, tin balls, gold on carbon, paper).
+
+The paper model gives images like the SEM gallery of The Paper Project (100 % silk handmade paper at 100×, 1000× and
+2500×; experimental images at https://paperproject.org/semgallery/semgallery4c.html).
+
+**Collecting the training data on the (virtual) microscope is part of this project.** Every specimen seed gives a
+different, reproducible, multiscale sample covering a whole stub, so any amount of data can be acquired. The
+digital twin has been shown to respond to API calls as the physical microscope.
 """),
             ("code", SETUP + r"""
 import os
 EDMORE = os.environ.get("EDMORE")
 from mlm3.sem import GeminiSEM, SEMCAL, probe_diameters
 from mlm3.sem.score import score_s2, S2_TASKS, s2_truth_heights
-sem = GeminiSEM(task="S2", seed=3)
-T = S2_TASKS["S2-a"]; print(T)
+
+SPECIMEN = "paper"                 # "paper" (silk paper, tasks S2-c, S2-d) or "tin_balls" (tasks S2-a, S2-b)
+SEED = 3                            # practice seed: another seed gives another sample of the same kind
+TASK = {"tin_balls": "S2-a", "paper": "S2-c"}[SPECIMEN]
+HEIGHTS_UM = {"tin_balls": (-2.0, 12.0), "paper": (-12.0, 72.0)}[SPECIMEN]      # range the focus stack covers
+
+sem = GeminiSEM(task="S2", seed=SEED, specimen=SPECIMEN)
+T = S2_TASKS[TASK]; print(TASK, T)
 sem.set_eht(T["eht_kv"]); sem.set_scan(store=T["store"], mag=T["mag"], scan_rate=7)
 """),
             ("md", "## Part A: the field, and what one focus setting gives"),
@@ -408,52 +472,75 @@ p = sem._probe()
 d = [probe_diameters(p, x)["d50_m"] * 1e9 for x in np.percentile(L["defocus_m"], [0, 50, 100])]
 print("probe d50 at the lowest / median / highest point: %.0f / %.0f / %.0f nm (target %.0f nm)" % (*d, T["target_nm"]))
 fig, ax = plt.subplots(1, 2, figsize=(12, 4.5))
-ax[0].imshow(shot["image"], cmap="gray"); ax[0].set_title("InLens, one focus"); ax[0].axis("off")
+ax[0].imshow(shot["display"], cmap="gray", vmin=0, vmax=255); ax[0].set_title("InLens, one focus"); ax[0].axis("off")
 im = ax[1].imshow(L["height_um"]); ax[1].set_title("height (truth, um)"); ax[1].axis("off"); plt.colorbar(im, ax=ax[1])
 plt.show()
 """),
             ("md", "**Depth of field against aperture**: the range of defocus within the target resolution, and the "
-                   "current you pay for it."),
+                   "current you pay for it. It is searched over ±1 mm of defocus (bisection on the probe diameter), "
+                   "far more than the relief of the specimen, so the apertures really differ."),
             ("code", r"""
-print("%8s %12s %14s" % ("aperture", "current nA", "DOF (um)"))
+def dof_um(p, target_nm, zmax=1e-3):
+    # defocus range (um) in which the probe d50 stays within the target: both sides, by bisection
+    total = 0.0
+    for sgn in (1, -1):
+        lo, hi = 0.0, zmax
+        if probe_diameters(p, sgn * hi)["d50_m"] * 1e9 <= target_nm:
+            total += hi; continue
+        for _ in range(20):
+            mid = 0.5 * (lo + hi)
+            lo, hi = (mid, hi) if probe_diameters(p, sgn * mid)["d50_m"] * 1e9 <= target_nm else (lo, mid)
+        total += lo
+    return total * 1e6
+print("%8s %12s %10s %14s" % ("aperture", "current nA", "d50 nm", "DOF (um)"))
+DOF = {}
 for ap in (0, 2, 1):
     sem.set_aperture(ap); p = sem._probe()
-    dz = np.linspace(-20e-6, 20e-6, 81)
-    ok = [probe_diameters(p, z)["d50_m"] * 1e9 <= T["target_nm"] for z in dz]
-    print("%6.0f um %12.2f %14.1f" % (sem.state()["aperture_um"], sem.probe_current() * 1e9, np.sum(ok) * (dz[1] - dz[0]) * 1e6))
+    DOF[ap] = dof_um(p, T["target_nm"])
+    print("%6.0f um %12.2f %10.1f %14.1f" % (sem.state()["aperture_um"], sem.probe_current() * 1e9,
+                                             probe_diameters(p)["d50_m"] * 1e9, DOF[ap]))
+print("relief of this field: %.1f um" % (L["height_um"].max() - L["height_um"].min()))
 sem.set_aperture(0)
 """),
-            ("md", "**Focus stack**: frames at several WDs; per pixel, the frame with the highest local sharpness gives "
-                   "the image value and the WD, i.e. the height (WD of the stage plane minus WD of best focus)."),
+            ("md", "**Focus stack**: frames at several WDs over the height range of the specimen, spaced by half the "
+                   "depth of field; per pixel, the frame with the highest local sharpness gives the image value and "
+                   "the WD, i.e. the height (WD of the stage plane minus WD of best focus). The fine surface "
+                   "structure (striations, grains, roughness) is what the sharpness measure sees."),
             ("code", r"""
 from scipy.ndimage import uniform_filter, laplace
 wd_stage = sem.stage_wd_mm()
-stack, wds = [], np.arange(wd_stage - 0.004, wd_stage + 0.0105, 0.0025)
+step_um = max(1.0, DOF[0] / 2)                                     # 20 um aperture
+heights = np.arange(HEIGHTS_UM[1], HEIGHTS_UM[0] - 1e-9, -step_um)
+wds = wd_stage - heights * 1e-3
+stack = []
 t0 = time.time()
+disp = []
 for wd in wds:
-    sem.set_wd(wd); stack.append(sem.acquire()["image"].astype(float))
-stack = np.array(stack)
-sharp = np.array([uniform_filter(laplace(uniform_filter(s, 2))**2, 9) for s in stack])
-k = np.argmax(sharp, axis=0)
-fused = np.take_along_axis(stack, k[None], 0)[0]
+    sem.set_wd(wd); f = sem.acquire(); stack.append(f["image"].astype(float)); disp.append(f["display"])
+stack = np.array(stack); disp = np.array(disp)
+from scipy.ndimage import median_filter
+# local sharpness: Laplacian energy of the (slightly smoothed) frame over a window, relative to its shot-noise level
+sharp = np.array([uniform_filter(laplace(uniform_filter(s, 2))**2, 25) / (uniform_filter(s, 25) + 1) for s in stack])
+k = median_filter(np.argmax(sharp, axis=0), 15)                    # the sharpest frame per pixel, smoothed
+fused = np.take_along_axis(disp, k[None], 0)[0]
 wd_px = wds[k]                                                     # WD (as reported) of every pixel
 height = (wd_stage - wd_px) * 1e3                                  # um
-print("%d frames, %.0f s of computing, instrument time %.1f s" % (len(wds), time.time() - t0, sem.clock_s))
-print(score_s2(sem, height, wd_px, "S2-a"))
+print("%d frames (%.1f um apart), %.0f s of computing, instrument time %.1f s" % (len(wds), step_um, time.time() - t0, sem.clock_s))
+print(score_s2(sem, height, wd_px, TASK))
 fig, ax = plt.subplots(1, 2, figsize=(12, 4.5))
-ax[0].imshow(fused, cmap="gray"); ax[0].set_title("all-in-focus (fused)"); ax[0].axis("off")
+ax[0].imshow(fused, cmap="gray", vmin=0, vmax=255); ax[0].set_title("all-in-focus (fused)"); ax[0].axis("off")
 im = ax[1].imshow(height); ax[1].set_title("height from focus (um)"); ax[1].axis("off"); plt.colorbar(im, ax=ax[1]); plt.show()
 """),
             ("md", "**The annular 4-segment backscatter detector.** Each segment sees the surface from one azimuth; "
                    "their gains and offsets differ and are hidden. On a flat region all four should read the same: "
                    "the ratios calibrate the gains."),
             ("code", r"""
-sem.set_detector("aBSD"); sem.set_wd(wd_stage)
+sem.set_detector("aBSD"); sem.set_wd(wd_stage - np.median(height) * 1e-3)
 seg = sem.acquire()["image"]
 flat = (sem.truth()["last"]["material"] == 0)                       # practice: substrate pixels; your tool must find flat regions itself
 means = np.array([seg[s][flat].mean() for s in "ABCD"])
 gain_est = means / means.mean()
-print("segment means on the flat substrate:", np.round(means, 1), "-> relative gains", np.round(gain_est, 3))
+print("segment means on the substrate:", np.round(means, 1), "-> relative gains", np.round(gain_est, 3))
 print("hidden gains (truth):", np.round(np.array(sem.truth()["bsd_gain"]) / np.mean(sem.truth()["bsd_gain"]), 3))
 cal = {s: seg[s] / g for s, g in zip("ABCD", gain_est)}
 fig, ax = plt.subplots(1, 3, figsize=(15, 4))
@@ -462,16 +549,58 @@ ax[1].imshow(cal["A"] + cal["D"] - cal["B"] - cal["C"], cmap="gray"); ax[1].set_
 ax[2].imshow(cal["A"] + cal["B"] - cal["C"] - cal["D"], cmap="gray"); ax[2].set_title("y slope: A+B-C-D")
 for a in ax: a.axis("off")
 plt.show()
+sem.set_detector("InLens")
 """),
             ("md", """
-The slope images integrate to a height map (shape-from-shading); combined with the focus heights they can beat
-either alone. **Computation time** of the harness: 5-15 s per frame of the 3-D field (one convolution per
-depth-of-field slice). The score counts the instrument time, `sem.clock_s`.
+The slope images integrate to a height map (shape-from-shading). Combined with the focus heights, they can beat
+either alone.
 
-## Part B: the tin-ball stub of the SEM twin in EDMORE
+**Computation time** of the harness: 5-15 s per frame of the 3-D field (one convolution per depth-of-field slice).
+The score counts the instrument time, `sem.clock_s`.
+
+## Training data from the (virtual) microscope
+
+Collecting the training data is part of the project. `mlm3.sem.dataset.fields` walks over the chosen sample at
+random positions (anywhere on the 12.7 mm stub), magnifications and focus settings. It returns each frame with its
+height and defocus per pixel, reproducibly for a given seed; truth is given for practice seeds only. The same can be
+done on the SEM twin in EDMORE through the SmartSEM API (Part B).
+"""),
+            ("code", r"""
+from mlm3.sem.dataset import fields
+data = list(fields(4, specimen=SPECIMEN, seed=SEED, mags=(500, 20000), store=1))
+fig, ax = plt.subplots(2, 4, figsize=(18, 7))
+for k, f in enumerate(data):
+    m = f["meta"]
+    ax[0, k].imshow(f["display"], cmap="gray", vmin=0, vmax=255); ax[0, k].set_title("mag %.0f, |defocus| %.0f um" % (m["mag"], np.abs(f["defocus_m"]).mean() * 1e6)); ax[0, k].axis("off")
+    im = ax[1, k].imshow(f["defocus_m"] * 1e6, cmap="coolwarm"); ax[1, k].set_title("defocus (um), truth"); ax[1, k].axis("off"); plt.colorbar(im, ax=ax[1, k])
+plt.tight_layout(); plt.show()
+"""),
+            ("md", """
+## Part B: the SEM twin in EDMORE
+
+The same through the SmartSEM Remote API. Choose a stub of the twin's holder and, optionally, a specimen seed. With
+`SAME_AS_HARNESS = True` the twin goes to the very place of Part A, with the same specimen seed, so the two images
+show the same sample. The twin's image is turned by its calibrated scan rotation (about 171°) and moved by its stage
+error, a few µm.
+
+**Challenge harness and SEM twin.** They share the specimens, the contrast model and the probe-forming column, so the
+same place looks the same. They differ in purpose:
+
+- **The harness** is for the scored tasks. It has free lens control, every pixel blurred at its own defocus, a hidden
+  truth per seed and an instrument clock.
+- **The twin** stands in for the real microscope. It offers only the SmartSEM API, which it answers as the physical
+  instrument does, with a live page and one point-spread function per frame.
+
+See the README.
 """),
             ("code", SEM_TWIN),
-            ("code", "STUB_X, TWIN_MAG = 0.065, 2000           # tin balls on carbon\n" + SEM_TWIN_IMAGE),
+            ("code", 'TWIN_SAMPLE = SPECIMEN if SPECIMEN in ("tin_balls", "paper") else "paper"   # or calibration_grid, gold_on_carbon\n'
+                     'SAME_AS_HARNESS = True           # the place and seed of Part A\n'
+                     'TWIN_SEED = SEED if SAME_AS_HARNESS else None\n'
+                     'from mlm3.sem.specimen import TWIN_STUBS\n'
+                     'TWIN_AT = ((TWIN_STUBS[TWIN_SAMPLE] + sem.stage["x_mm"] - sem._specimen_origin[0]) * 1e-3,\n'
+                     '           (65.0 + sem.stage["y_mm"] - sem._specimen_origin[1]) * 1e-3) if SAME_AS_HARNESS else None\n'
+                     'TWIN_MAG, TWIN_KV = (T["mag"], T["eht_kv"]) if SAME_AS_HARNESS else (None, None)\n' + SEM_TWIN_IMAGE),
         ]
     return nb_of(body)
 

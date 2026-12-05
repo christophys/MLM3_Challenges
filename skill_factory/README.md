@@ -65,7 +65,7 @@ calls, which stand for what you do at the real microscope's console (loading a s
 |---|---|
 | connect | `m = TemMicroscopeClient(); m.connect("127.0.0.1", 7524)` |
 | specimen holder in, vacuum, beam | `cfg.get_value("twin.holder=in")`; wait for `m.vacuum.state == "Ready"`; `m.vacuum.column_valves.open()`; `m.optics.unblank()` |
-| choose a multiscale specimen | `json.loads(cfg.get_value("twin.mexamples"))` (16 names); `cfg.get_value("twin.msample=Au_on_holey_carbon")` |
+| choose a multiscale specimen | `json.loads(cfg.get_value("twin.mexamples"))` (17 names); `cfg.get_value("twin.msample=Au_on_holey_carbon")` |
 | stage | `m.specimen.stage.absolute_move(StagePosition(x=1e-6, y=-2e-6))` (m); `StagePosition(a=math.radians(5))` (tilt alpha; beta `b`); `m.specimen.stage.position` |
 | magnification | `mags = list(m.optics.magnification.available_values)`; `m.optics.magnification.value = next(v for v in mags if v.nominal == 660000)` |
 | focus | `m.optics.focusing.tem.defocus = -60e-9` (m) |

@@ -6,7 +6,7 @@ The solution is a Python file with a function
     run(microscope, sample: str, out_dir: str) -> dict
 
 ``microscope`` is a connected ``TemMicroscopeClient``, and the twin already holds the example specimen ``sample``
-(one of SAMPLES, the first nine of the twin's multiscale examples). The column has a hidden misalignment: eucentric
+(one of SAMPLES: all the twin's particle examples, see ``SAMPLES``). The column has a hidden misalignment: eucentric
 height, focus, beam tilt and so on. The function may only use vendor AutoScript calls, plus the twin's
 ``twin.holder`` / ``twin.msample`` configuration if it wants to reload. It must:
 
@@ -29,7 +29,7 @@ Scoring (``evaluate``) per specimen, with the twin's ground truth:
 * ``images``: at least one HRTEM image saved (pixel size <= 0.2 nm, as written by the run);
 * score = found × images × max(0, 1 - misorientation / 10 mrad) / (1 + wall time / 1800 s).
 
-The total is the mean over the nine specimens; a specimen that is not attempted scores 0.
+The total is the mean over the specimens; a specimen that is not attempted scores 0.
 """
 from __future__ import annotations
 
@@ -48,7 +48,9 @@ edmore.setup()
 from tem_twin3 import multiscale as ms  # noqa: E402
 from tem_twin3.multiscale import fields as fl  # noqa: E402
 
-SAMPLES = list(ms.EXAMPLES)[:9]           # nanoparticles, nanotubes, needles, prisms, powder, Si wedge, SrTiO3
+# all the twin's particle examples (particles on a support, powders); no single crystals, films or polycrystals
+SAMPLES = [k for k, v in ms.EXAMPLES.items() if v.get("type") in ("particles_on_support", "powder")]
+DEMO_SAMPLE = "MgO_small_cubes"           # MgO cubes of at most 20 nm: contrast, and little memory at the atomic level
 ALPHA_LIM, BETA_LIM = 70.0, 30.0
 MAX_INDEX = 3
 

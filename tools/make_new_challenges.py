@@ -60,7 +60,7 @@ calls, which stand for what you do at the real microscope's console (loading a s
 |---|---|
 | connect | `m = TemMicroscopeClient(); m.connect("127.0.0.1", 7524)` |
 | specimen holder in, vacuum, beam | `cfg.get_value("twin.holder=in")`; wait for `m.vacuum.state == "Ready"`; `m.vacuum.column_valves.open()`; `m.optics.unblank()` |
-| choose a multiscale specimen | `json.loads(cfg.get_value("twin.mexamples"))` (16 names); `cfg.get_value("twin.msample=Au_on_holey_carbon")` |
+| choose a multiscale specimen | `json.loads(cfg.get_value("twin.mexamples"))` (17 names); `cfg.get_value("twin.msample=Au_on_holey_carbon")` |
 | stage | `m.specimen.stage.absolute_move(StagePosition(x=1e-6, y=-2e-6))` (m); `StagePosition(a=math.radians(5))` (tilt alpha; beta `b`); `m.specimen.stage.position` |
 | magnification | `mags = list(m.optics.magnification.available_values)`; `m.optics.magnification.value = next(v for v in mags if v.nominal == 660000)` |
 | focus | `m.optics.focusing.tem.defocus = -60e-9` (m) |
@@ -109,12 +109,12 @@ def enhance(image: np.ndarray, meta: dict) -> np.ndarray:
   (`twin.fullsim`), which images a reference crystal and not the multiscale specimens.
 * **Input** `image`: the 530 000× image of the specimen (relative intensity, vacuum = 1), with shot noise at
   200 electrons/Å^2.
-* **Input** `meta`: `sample` (one of the 16 example specimens), stage `x_nm`, `y_nm`, `kv` 300, `cs_mm` 1.2,
+* **Input** `meta`: `sample` (one of the 17 example specimens), stage `x_nm`, `y_nm`, `kv` 300, `cs_mm` 1.2,
   `defocus_nm` (Scherzer, −58 nm), `alpha_mrad`, `cc_mm`, `dE_eV`, `dose_e_per_A2`, `px_nm`, `field_nm`, and the target's
   `target_mag`, `target_field_nm`, `target_px_nm`, `target_n`.
 * **Output:** the predicted noise-free 660 000× image, 1024 × 1024, centred on the same specimen point (the central
   80.8 % of the input field).
-* **Specimens:** all 16 example multiscale specimens of the twin (`twin.mexamples`). Particles, nanotubes, needles
+* **Specimens:** all 17 example multiscale specimens of the twin (`twin.mexamples`). Particles, nanotubes, needles
   and prisms on holey and lacey carbon; a powder; a Si wedge with dislocations; ion-milled SrTiO3; a glued Si
   bicrystal; amorphous SiN and nanocrystalline carbon; a metallic glass; an HEA film; a Si3N4 ceramic; a steel with
   P segregation. **A model that covers only some of them scores lower:** every specimen counts with the same weight,
@@ -126,7 +126,7 @@ def enhance(image: np.ndarray, meta: dict) -> np.ndarray:
 * **Improvement.** It is measured against the input upsampled to the target grid (cubic, `hrtem.baseline`), as a
   fraction of what is possible up to the target's information limit (`k_max`, here the Nyquist frequency,
   5.7 nm⁻¹): `(k_solution − k_input) / (k_max − k_input)`, clipped to [−1, 1].
-* **Total.** The score is the mean over the 16 specimens of the mean over their test positions; negative
+* **Total.** The score is the mean over the 17 specimens of the mean over their test positions; negative
   specimen means count as 0.
 * **Test set.** The test routine draws, from a seed, reproducible random positions on every specimen: the centre
   of a random particle (3-80 nm) within 3 µm of the grid centre, or a random point with specimen in the field. The
@@ -136,6 +136,10 @@ def enhance(image: np.ndarray, meta: dict) -> np.ndarray:
 **Files:**
 * [example.ipynb](example.ipynb): input/target pairs, the FRC, the scoring, and the same pair from the running twin
   through AutoScript (two magnifications, specimen positions).
+* [make_training_set.ipynb](make_training_set.ipynb) generates a training set of input/target pairs. It covers all
+  17 examples, several specimen seeds and positions, defocus, tilt and dose, and writes them as NeXus NXem files with
+  the sample type and imaging conditions in the metadata, ready for upload to NOMAD. The pre-computed set will be
+  linked here; `mlm3.hrtem_dataset.read_nxem(path)` reads one file.
 * [baseline_solution.py](baseline_solution.py): cubic upsampling, which scores 0.
 * `mlm3/hrtem.py`: the data generator (`make_pair`, `image`, `test_set`) and the test routine (`evaluate`, `main`).
 
@@ -251,7 +255,7 @@ ZA_README = """# Challenge 3.11: Autonomous nanoparticle search and zone-axis al
 ML in Microscopy Hackathon 3 (HU Berlin site) · Christoph Koch, Manish Kumar, Meng Zhao
 
 **Task.** Write an autonomous procedure for EDMORE's TEM twin that works only with vendor AutoScript calls and the
-images the twin returns. For any of the twin's first nine example specimens it must:
+images the twin returns. For any of the twin's particle specimens it must:
 
 1. find a particle (or crystal region) suitable for HRTEM;
 2. find the eucentric height. The column starts with a hidden eucentric-height error, so the particle walks sideways
@@ -260,9 +264,24 @@ images the twin returns. For any of the twin's first nine example specimens it m
    mechanical backlash: a reversing tilt loses 0.02-0.08°, and a reversing x/y move 7-17 nm;
 4. record HRTEM images of the particle at the zone axis into a folder.
 
-The nine specimens are `Au_on_holey_carbon`, `MgO_cubes_on_lacey`, `FeOx_core_shell`, `nanotubes_on_lacey`,
-`needles_on_holey`, `Ag_nanoprisms`, `MgO_Au_ZnO_powder`, `Si_wedge_dislocations` and `SrTiO3_ion_milled`. The
-mode is TEM; STEM is welcome where its frames are fast enough.
+The specimens are all of the twin's particle examples (`za.SAMPLES`):
+
+- `Au_on_holey_carbon`
+- `MgO_cubes_on_lacey`
+- `MgO_small_cubes` (MgO cubes of at most 20 nm; the demo uses this one)
+- `FeOx_core_shell`
+- `nanotubes_on_lacey`
+- `needles_on_holey`
+- `Ag_nanoprisms`
+- `MgO_Au_ZnO_powder`
+
+Single crystals, films and polycrystals are not part of this challenge. The mode is TEM; STEM is welcome where its
+frames are fast enough.
+
+**Memory.** The twin computes each HRTEM frame at 660 kx with its own multislice, over a window enlarged by the
+instrument's image rotation. That takes about 5.5 GB in the twin, more for large particles (Ag prisms of 60 nm, ZnO
+needles, Au clusters). Use a machine with 16 GB, and start the twin with `TEM_TWIN_LEAN=1` so that its live page
+never computes atoms in parallel. The small MgO cubes of the demo keep the frames fast (10-20 s).
 
 **Interface.** A Python file with
 
@@ -284,7 +303,7 @@ The test (`python -m mlm3.zone_axis your_solution.py`) prepares each specimen be
 * at least one HRTEM image must be written;
 * `score = found × images × max(0, 1 − θ / 10 mrad) / (1 + wall time / 1800 s)`.
 
-The total is the mean over the nine specimens. Also reported: the eucentric-height error at the start and at the
+The total is the mean over the specimens. Also reported: the eucentric-height error at the start and at the
 end, the tilts, and the zone axis reached.
 
 **Files:**
@@ -295,7 +314,7 @@ end, the tilts, and the zone axis reached.
 
 ```sh
 python -m mlm3.zone_axis tem_zone_axis/example_solution.py --samples Au_on_holey_carbon   # practice
-python -m mlm3.zone_axis my_solution.py --seed 2026                                        # all nine
+python -m mlm3.zone_axis my_solution.py --seed 2026                                        # all specimens
 ```
 """ + EDMORE_SETUP_MD + TEM_CALLS_MD
 
@@ -306,8 +325,8 @@ ZA_NB = [
     ("code", r"""
 from mlm3 import zone_axis as za
 print("specimens:", za.SAMPLES)
-sample = "Si_wedge_dislocations"     # the same for the particle specimens (Au_on_holey_carbon, ...): HRTEM frames of
-                                      # particles on carbon need 4-6 GB in the twin, so this notebook uses the wedge
+sample = za.DEMO_SAMPLE               # "MgO_small_cubes": MgO cubes of at most 20 nm (any of za.SAMPLES works;
+                                      # large particles need up to 6 GB in the twin at the atomic level)
 if m is not None:
     truth0 = za.prepare(m, sample, seed=11)          # specimen, hidden misalignment, random start position and tilt
     p = m.specimen.stage.position
@@ -350,9 +369,38 @@ if m is not None:
         np.hypot(*d) * 1e9, z_est * 1e6, json.loads(cfg.get_value("twin.metrics"))["eucentricZ_um"]))
     m.specimen.stage.absolute_move(StagePosition(a=a0))
 """),
+    ("md", "## Practice only: go to the nearest particle\n\nA solution has to find the particles in the images "
+           "(the 46 kx frame above shows the MgO cubes on the carbon strands). Here the ground truth of the twin "
+           "(`twin.mtruth`, practice only) gives the nearest cube, so that the HRTEM frame below shows one."),
+    ("code", r"""
+def centre_nm():                                    # practice: where the last frame really is on the specimen
+    return json.loads(cfg.get_value("twin.mtruth"))["last"]["centre_nm"]
+if m is not None:
+    set_mag(94000); shot()
+    cx, cy = centre_nm()
+    sp = za.ms.build(sample)
+    ps = [q for q in sp.truth(cx - 1500, cy - 1500, cx + 1500, cy + 1500)["particles"] if q["material"] == "MgO"]
+    q = min(ps, key=lambda q: math.hypot(q["x_nm"] - cx, q["y_nm"] - cy))
+    for _ in range(3):                              # the stage moves the specimen by about 0.9x what it reads
+        cx, cy = centre_nm()
+        p = m.specimen.stage.position
+        m.specimen.stage.absolute_move(StagePosition(x=p.x + (q["x_nm"] - cx) * 1.1e-9, y=p.y + (q["y_nm"] - cy) * 1.1e-9))
+        img = shot()
+    obj, d = za.object_at_centre(m, sample)
+    cx, cy = centre_nm()
+    print("cube of %.1f nm; now %.0f nm from the field centre" % (q["size_nm"]["a"], math.hypot(q["x_nm"] - cx, q["y_nm"] - cy)))
+    plt.figure(figsize=(5, 5)); plt.imshow(img.data, cmap="gray"); plt.title("94 kx on the cube"); plt.axis("off"); plt.show()
+"""),
     ("md", "## HRTEM at 660 000× (the first magnification with atoms; 7-45 s per frame) and the score"),
     ("code", r"""
-if m is not None:
+ram_gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1e9
+if m is not None and ram_gb < 12:
+    # the twin's 660 kx atomic frame needs about 5.5 GB (the Titan's image rotation enlarges the computed window)
+    print("%.0f GB of memory: the 660 kx frame is skipped here (16 GB recommended); 410 kx (meso level) instead" % ram_gb)
+    set_mag(410000); im = shot(1024, 0.5).data.astype(float)
+    lo, hi = np.percentile(im, [1, 99])
+    plt.figure(figsize=(5, 5)); plt.imshow(im, cmap="gray", vmin=lo, vmax=hi); plt.title("410 kx on the cube"); plt.axis("off"); plt.show()
+elif m is not None:
     out = ROOT / "tem_zone_axis" / "runs" / sample
     out.mkdir(parents=True, exist_ok=True)
     sol = za.load_solution(ROOT / "tem_zone_axis" / "example_solution.py")
@@ -360,10 +408,11 @@ if m is not None:
     res = sol.run(m, sample, str(out))
     r = za.score_sample(m, sample, res, time.time() - t0)
     print(json.dumps(r, default=float, indent=1))
-    im = np.load(res["images"][0])
-    plt.figure(figsize=(5, 5)); plt.imshow(im, cmap="gray"); plt.title("HRTEM 660 kx"); plt.axis("off"); plt.show()
+    im = np.load(res["images"][0]).astype(float)
+    lo, hi = np.percentile(im, [1, 99])
+    plt.figure(figsize=(5, 5)); plt.imshow(im, cmap="gray", vmin=lo, vmax=hi); plt.title("HRTEM 660 kx"); plt.axis("off"); plt.show()
 """),
-    ("md", "`python -m mlm3.zone_axis my_solution.py` runs all nine specimens with the seeded misalignments; the "
+    ("md", "`python -m mlm3.zone_axis my_solution.py` runs all particle specimens with the seeded misalignments; the "
            "skeleton finds no zone axis, so it scores about 0. The ground-truth helpers (`za.zone_misorientation`, "
            "`za.object_at_centre`) are for practice and for the test, not for solutions."),
 ]

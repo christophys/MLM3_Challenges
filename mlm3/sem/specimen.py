@@ -1,14 +1,27 @@
 """
-Procedural SEM specimens: deterministic from a seed, rendered on any grid (stage coordinates in micrometres,
-image rows downwards).
+SEM specimens of the challenge harness: the SAME specimens as EDMORE's SEM twin (sem_twin/specimen.py), so the
+harness and the twin show the same sample at the same stage position and seed.
 
-``gold_on_carbon``  flat resolution standard: gold islands (1.5-60 nm) on amorphous carbon.
-``tin_balls_3d``    3-D surface: tin spheres (0.05-4 um) on a tilted, undulating silicon substrate, decorated with
-                    small gold islands; heights vary by several micrometres over a 50 um field.
+Twin stubs (world coordinates of the twin: stub centres at stage x = 45, 65, 85, 105 mm, y = 65 mm):
 
-Maps returned by ``render``: ``se`` (secondary-electron yield, incl. tilt contrast), ``eta`` (backscatter
-coefficient), ``nx``, ``ny``, ``nz`` (surface normal), ``h`` (height above the stage plane, um) and ``material``
-(0 substrate, 1 particle / sphere, 2 gold).
+``gold_on_carbon``    gold nanoparticles (5-60 nm, some clusters) on carbon: the resolution standard (S1)
+``tin_balls``         tin balls (7 nm - 8 um) on carbon: 3-D, several micrometres of relief (S2-a, S2-b)
+``paper``             handmade silk paper: a fibre network with about 60 um of relief and striations down to
+                      ~10 nm (S2-c, S2-d); images like the SEM gallery of The Paper Project
+                      (https://paperproject.org/semgallery/semgallery4c.html)
+``calibration_grid``  Si squares of 10 um pitch with a 500 nm dot array
+
+Height and material come from the twin's specimen model; the secondary-electron yield (incl. edge effect and
+interaction range), the backscatter coefficient and the surface normals are computed as in the twin's imaging
+(sem_twin/imaging.py). The harness then forms the image with its own probe (wave-optical, depth-resolved: every
+pixel blurred by the probe at its own defocus), scan, drift and noise model.
+
+``tin_balls_3d`` is the harness's earlier procedural specimen (tin spheres on a tilted, undulating silicon
+surface), kept for comparison.
+
+Maps returned by ``render``: ``se`` (secondary-electron yield), ``eta`` (backscatter coefficient), ``nx``, ``ny``,
+``nz`` (surface normal), ``h`` (height above the stage plane, um) and ``material`` (0 substrate, 1 particle /
+sphere / fibre, 2 gold).
 """
 from __future__ import annotations
 
@@ -17,7 +30,11 @@ import math
 import numpy as np
 
 MATERIALS = {  # SE yield (relative), backscatter coefficient
-    "carbon": (0.35, 0.06), "gold": (1.00, 0.48), "silicon": (0.30, 0.17), "tin": (0.90, 0.42)}
+    "carbon": (0.35, 0.06), "gold": (1.00, 0.48), "silicon": (0.30, 0.17), "tin": (0.90, 0.42),
+    "silk": (0.45, 0.07)}
+TWIN_STUBS = {"calibration_grid": 45.0, "tin_balls": 65.0, "gold_on_carbon": 85.0, "paper": 105.0}   # stage x (mm)
+KINDS = tuple(TWIN_STUBS) + ("tin_balls_3d", "gold_islands")
+TWIN_MATERIAL = np.array([0, 0, 1, 2, 0, 0, 1], np.uint8)   # twin material -> 0 substrate, 1 particle/fibre, 2 gold
 
 
 def _hash(ix, iy, seed, salt):
@@ -124,9 +141,11 @@ def _rasterise_islands(cov, x, y, isl, dx):
 
 class Specimen:
     def __init__(self, kind="gold_on_carbon", seed=1):
-        if kind not in ("gold_on_carbon", "tin_balls_3d"):
-            raise ValueError("specimen: gold_on_carbon or tin_balls_3d")
+        if kind not in KINDS:
+            raise ValueError("specimen: one of %s" % ", ".join(KINDS))
         self.kind, self.seed = kind, int(seed)
+        self.kv = 15.0                                   # set by the microscope: the SE yield depends on it
+        self.detail_nm = None                            # set by the microscope: image pixel size (nm)
         r = np.random.default_rng(self.seed * 7 + (1 if kind == "tin_balls_3d" else 0))
         tilt = math.radians(r.uniform(4, 10)); az = r.uniform(0, 2 * np.pi)
         self.slope = (math.tan(tilt) * math.cos(az), math.tan(tilt) * math.sin(az))
@@ -169,7 +188,9 @@ class Specimen:
         y = yc - (np.arange(ny) - ny / 2 + 0.5) * dx
         X, Y = np.meshgrid(x, y)
         x0, x1, y0, y1 = x[0], x[-1], y[-1], y[0]
-        if self.kind == "gold_on_carbon":
+        if self.kind in TWIN_STUBS:
+            return self._render_twin(X, Y, x, y, dx)
+        if self.kind == "gold_islands":
             cov = np.zeros((ny, nx))
             isl = islands(x0, x1, y0, y1, self.seed, 400.0, 7.0, 0.65, 1.5, 60.0)
             _rasterise_islands(cov, x, y, isl, dx)
@@ -215,9 +236,41 @@ class Specimen:
         _rasterise_islands(cov, x, y, isl, dx)
         cov = np.clip(cov, 0, 1)
         tex = np.where(mat == 1, 0.15 * value_noise(X, Y, 0.02, self.seed, 3), 0.05 * value_noise(X, Y, 0.05, self.seed, 4))
+        # fine surface structure at every magnification (10 nm - 1 um): grains and oxide on the tin, roughness of
+        # the silicon; lets an algorithm judge focus on the surface itself
+        from sem_twin.paper import multiscale_noise
+        fine = multiscale_noise(X, Y, dx, self.seed, 80, 0.01, 1.0, noise=value_noise)
+        tex = tex + np.where(mat == 1, 0.18, 0.10) * fine
+        h = h + np.where(mat == 1, 0.02, 0.005) * fine
         d_se = np.where(mat == 1, MATERIALS["tin"][0], MATERIALS["silicon"][0]) * (1 + tex)
         d_eta = np.where(mat == 1, MATERIALS["tin"][1], MATERIALS["silicon"][1])
         se = (d_se * (1 - cov) + MATERIALS["gold"][0] * cov) * np.clip(nzm, 0.15, 1) ** -0.8
         eta = d_eta * (1 - cov) + MATERIALS["gold"][1] * cov
         mat = np.where(cov > 0.5, 2, mat).astype(np.uint8)
         return dict(se=se, eta=eta, nx=nxm, ny=nym, nz=nzm, h=h, material=mat, x=x, y=y)
+
+    # ---------------------------------------------------------------- the twin's specimens
+    def world_nm(self, X, Y):
+        """Twin world coordinates (nm) of specimen coordinates X, Y (um from the stub centre)."""
+        return (TWIN_STUBS[self.kind] * 1e3 + X) * 1e3, (65.0e3 + Y) * 1e3
+
+    def _render_twin(self, X, Y, x, y, dx):
+        from .. import edmore
+        edmore.setup()
+        from sem_twin import specimen as tspec, imaging as timg
+        xw, yw = self.world_nm(X, Y)
+        # detail as at the image pixel (the twin's roughness starts at 2 pixels), on the finer render grid
+        h_nm, tm = tspec.evaluate(xw, yw, max(dx * 1e3, self.detail_nm or 0.0), seed=self.seed)
+        h_nm = np.asarray(h_nm, float); tm = np.asarray(tm).astype(np.int64)
+        se, _ = timg.detector_signal("InLens", h_nm, tm, dx * 1e3, self.kv, 0.0)
+        z = tspec.MAT_Z[tm]
+        if h_nm.shape[0] > 1 and h_nm.shape[1] > 1:
+            gy, gx = np.gradient(h_nm, -dx * 1e3, dx * 1e3)
+        else:
+            gy = gx = np.zeros_like(h_nm)
+        gx, gy = np.clip(gx, -8, 8), np.clip(gy, -8, 8)
+        norm = np.sqrt(gx ** 2 + gy ** 2 + 1)
+        sec = np.minimum(norm, 4.0)
+        eta = timg.reuter_eta(z) * (0.8 + 0.2 * np.sqrt(sec))
+        return dict(se=np.asarray(se, float), eta=eta, nx=-gx / norm, ny=-gy / norm, nz=1 / norm, h=h_nm * 1e-3,
+                    material=TWIN_MATERIAL[np.clip(tm, 0, len(TWIN_MATERIAL) - 1)], x=x, y=y)

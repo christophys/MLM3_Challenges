@@ -29,7 +29,7 @@ information limit):
 
     improvement = (k_solution - k_input) / (k_max - k_input),
 
-clipped to [-1, 1]. The score is the mean over all 16 example specimens. A specimen that is not handled (an error,
+clipped to [-1, 1]. The score is the mean over all 17 example specimens. A specimen that is not handled (an error,
 a wrong shape, or a solution that declares it does not cover it) scores 0, so covering only a subset lowers the
 score.
 """
@@ -48,7 +48,7 @@ from . import edmore
 edmore.setup()
 from tem_twin3 import multiscale as ms  # noqa: E402
 
-SAMPLES = list(ms.EXAMPLES)                                  # the 16 example multiscale specimens
+SAMPLES = list(ms.EXAMPLES)                                  # the 17 example multiscale specimens
 N = 1024                                                     # camera pixels (BM-Ceta 4k, binning 4)
 INPUT_MAG, TARGET_MAG = 530_000, 660_000                     # Titan 300 profile: last meso, first atomic magnification
 FIELD_NM = {410_000: 143.0966, 530_000: 110.8266, 660_000: 89.5404, 830_000: 71.0, 1_050_000: 55.0}
@@ -208,7 +208,7 @@ def load_solution(path):
 def evaluate(enhance, seed=2026, samples=None, n_positions=2, log=print, supports=None):
     """Score a solution: enhance(image, meta) -> (target_n × target_n) array, or None for a specimen it skips.
 
-    Every one of the 16 example specimens counts; those not in `samples` (to speed up practice runs) score 0."""
+    Every one of the 17 example specimens counts; those not in `samples` (to speed up practice runs) score 0."""
     cases = test_set(seed, samples, n_positions)
     per_sample = {s: [] for s in SAMPLES}
     rows = []

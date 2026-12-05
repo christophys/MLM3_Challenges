@@ -18,8 +18,8 @@ TEM and a ZEISS **GeminiSEM 500**. Each challenge folder has:
 | [titan_column_L3](titan_column_L3/) | ditto | **Level 3:** the whole column, including C1, C2, the C2 aperture, the gun deflector and lens hysteresis (52 parameters); some of these are not identifiable, and saying so is part of the answer |
 | [sem_resolution_dose](sem_resolution_dose/) | GeminiSEM 500 | Acquire one image at a target resolution automatically. The tool chooses aperture and condenser (probe current against probe size), focuses and stigmates from images, samples at Nyquist and uses just enough dose |
 | [sem_3d_surface](sem_3d_surface/) | GeminiSEM 500 | Acquire an image that is **in focus everywhere** on a 3-D surface and keep the focus information as a **height map**. Optionally use the 4-segment backscatter detector after calibrating its hidden segment gains |
-| [tem_hrtem_surrogate](tem_hrtem_surrogate/) (2.5) | TEM twin, 16 multiscale specimens | **Fast physics-aware TEM sample simulation.** Predict the twin's atomic-level image at 660 000× (multislice, 7-45 s) from its fast meso-level image at 530 000×. Scored by the FRC resolution gain over upsampling, on all 16 specimens |
-| [tem_zone_axis](tem_zone_axis/) (3.11) | TEM twin, 9 particle / crystal specimens | **Autonomous nanoparticle search and zone-axis alignment** with vendor AutoScript calls only: find a particle, find the eucentric height, tilt to the nearest zone axis in small steps (goniometer backlash), record HRTEM images |
+| [tem_hrtem_surrogate](tem_hrtem_surrogate/) (2.5) | TEM twin, 17 multiscale specimens | **Fast physics-aware TEM sample simulation.** Predict the twin's atomic-level image at 660 000× (multislice, 7-45 s) from its fast meso-level image at 530 000×. Scored by the FRC resolution gain over upsampling, on all 17 specimens |
+| [tem_zone_axis](tem_zone_axis/) (3.11) | TEM twin, all 8 particle specimens (demo: MgO cubes ≤ 20 nm) | **Autonomous nanoparticle search and zone-axis alignment** with vendor AutoScript calls only: find a particle, find the eucentric height, tilt to the nearest zone axis in small steps (goniometer backlash), record HRTEM images |
 | [gui_agent](gui_agent/) (3.12) | TEM twin GUIs (300 and 200 kV) and SEM twin GUI in random vendor-like UI layouts; level 2 with floating panels | **Universal agent for GUI instrument control** from screenshots, mouse and keyboard: gun valve, acquire, find a feature, magnification ×2/3/5, beam diameter, focus loop, store with HT and position, carry out a short API-call sequence in the GUI, on windows larger than the screen at varying positions |
 | [skill_factory](skill_factory/) (3.13) | TEM twin | **AI skill factory.** An LLM develops LLM-free skills (autofocus, eucentric height, aperture centring, particle search by size and shape, raster-stitch-count) that are scored on unseen seeds |
 
@@ -44,7 +44,7 @@ therefore runs on the twin and, later, on the instrument.
 - **emtwin** is the Koch group's Runge-Kutta ray tracer for electron-optical columns, now part of EDMORE
   (`vendor/emtwin`, Apache-2.0). It computes the images of the Titan challenges, the probe of the SEM twin and the
   TEM full simulation.
-- **Multiscale specimens** (TEM twin): 16 complete 3 mm specimens, from particles on holey carbon to a Si wedge with
+- **Multiscale specimens** (TEM twin): 17 complete 3 mm specimens, from particles on holey carbon to a Si wedge with
   dislocations and a steel with P segregation. They are imaged at any magnification, with atoms (multislice) once
   the pixel is small enough. Both twin pages offer selectable UI layouts (TEM: `jeol`, `hitachi`, `zeiss`,
   `tfs`; SEM: `zeiss`, `tescan`: vendor-like looks; `random`: their panels mixed; `float=1`: floating control
