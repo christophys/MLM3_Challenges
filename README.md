@@ -116,5 +116,5 @@ tests/                pytest
 
 ## Licence
 
-This repository is BSD-3-Clause (see [LICENSE](LICENSE)). EDMORE, including its copy of emtwin, is Apache-2.0
-(see EDMORE's `vendor/emtwin/NOTICE`).
+This repository is under the Apache License 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)), the same licence as
+EDMORE, including its copy of emtwin (see EDMORE's `NOTICE`).

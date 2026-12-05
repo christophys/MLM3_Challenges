@@ -30,6 +30,9 @@ def enhance(image: np.ndarray, meta: dict) -> np.ndarray:
   `target_mag`, `target_field_nm`, `target_px_nm`, `target_n`.
 * **Output:** the predicted noise-free 660 000× image, 1024 × 1024, centred on the same specimen point (the central
   80.8 % of the input field).
+* **Training data:** pre-computed input/target pairs (NeXus NXem files, with the sample type and imaging conditions
+  in the metadata) are on NOMAD: [https://nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A](https://nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A). The upload is still empty; the pairs will be
+  there before the hackathon. Until then, or for more, generate them with `make_training_set.ipynb` (below).
 * **Specimens:** all 17 example multiscale specimens of the twin (`twin.mexamples`). Particles, nanotubes, needles
   and prisms on holey and lacey carbon; a powder; a Si wedge with dislocations; ion-milled SrTiO3; a glued Si
   bicrystal; amorphous SiN and nanocrystalline carbon; a metallic glass; an HEA film; a Si3N4 ceramic; a steel with
@@ -54,14 +57,14 @@ def enhance(image: np.ndarray, meta: dict) -> np.ndarray:
   through AutoScript (two magnifications, specimen positions).
 * [make_training_set.ipynb](make_training_set.ipynb) generates a training set of input/target pairs. It covers all
   17 examples, several specimen seeds and positions, defocus, tilt and dose, and writes them as NeXus NXem files with
-  the sample type and imaging conditions in the metadata, ready for upload to NOMAD. The pre-computed set will be
-  linked here; `mlm3.hrtem_dataset.read_nxem(path)` reads one file.
+  the sample type and imaging conditions in the metadata, ready for upload to NOMAD. The pre-computed set goes to
+  the NOMAD upload above; `mlm3.hrtem_dataset.read_nxem(path)` reads one file.
 * [baseline_solution.py](baseline_solution.py): cubic upsampling, which scores 0.
 * `mlm3/hrtem.py`: the data generator (`make_pair`, `image`, `test_set`) and the test routine (`evaluate`, `main`).
 
 ```sh
 python -m mlm3.hrtem tem_hrtem_surrogate/baseline_solution.py --positions 1 --samples Au_on_holey_carbon   # practice run
-python -m mlm3.hrtem my_solution.py --seed 2026 --positions 2 --out result.json                            # all 16
+python -m mlm3.hrtem my_solution.py --seed 2026 --positions 2 --out result.json                            # all 17
 ```
 
 **Training data.** `hrtem.make_pair(sample, x_nm, y_nm, dose, seed)` gives input, clean input, metadata and target

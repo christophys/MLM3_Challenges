@@ -106,9 +106,9 @@ print(json.dumps({k: v for k, v in m.items() if k != "specification"}, indent=1,
    `pynxtools` / `read_nexus -f <file>`. The files follow the NXem layout
    (`/entry1/sample`, `/entry1/em_lab/ebeam_column`, `/entry1/measurement/event1/image_*`, each image an NXdata).
 2. Pack the folder (the cell below writes a zip with the files and `index.json`).
-3. In NOMAD (https://nomad-lab.eu), make a new upload, drop the zip, add a description (for example the first
-   paragraph of this notebook), the authors and a licence (CC BY 4.0), and publish it to get a DOI.
-4. Put the DOI / download link into the challenge README (tem_hrtem_surrogate/README.md)."""),
+3. Upload the zip to the challenge's NOMAD upload, https://nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A (HU Berlin NOMAD Oasis),
+   with a description (for example the first paragraph of this notebook), the authors and a licence (CC BY 4.0).
+4. Publish it to get a DOI, and add the DOI to the challenge README (tem_hrtem_surrogate/README.md)."""),
     ("code", r"""
 import zipfile
 zpath = OUT_DIR.with_suffix(".zip")
