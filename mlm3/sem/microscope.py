@@ -70,7 +70,8 @@ class GeminiSEM:
         self._drift_v = np.array(SEMCAL["drift_steady_nm_s"]) + r.normal(0, 0.3, 2)
         self._specimen_origin = (65.0 + r.uniform(-1, 1), 65.0 + r.uniform(-1, 1))   # stage mm of specimen (0, 0)
         # state
-        self.eht_kv, self.cond, self.aperture, self.high_current = 15.0, 1.0, CAL["reference_aperture"], False
+        self.eht_kv, self.aperture, self.high_current = 15.0, CAL["reference_aperture"], False
+        self.cond = float(self.col.col.cond_ref)                 # the reference condenser of the calibration
         self.obj = 1.0                                               # objective excitation (1: focus at WD 5 mm)
         self.stig = np.zeros(2)
         self.stage = dict(x_mm=self._specimen_origin[0], y_mm=self._specimen_origin[1],
@@ -168,9 +169,10 @@ class GeminiSEM:
 
     # ------------------------------------------------------------------ free lens control (the challenge's extra)
     def set_condenser(self, excitation: float):
-        """Condenser excitation (relative; 1 = emtwin design, 0-30). Sets probe current, convergence and source
-        demagnification together; strongly excited (about 8-20) it gives small, low-current probes."""
-        self.cond = float(np.clip(excitation, 0.0, 30.0))
+        """Condenser excitation (the SEM twin's AP_TWIN_CONDENSER; 1.0 = 20 mT at 30 kV, 0.3-30). Sets probe current,
+        convergence and source demagnification together. On the operating branch (about 5-14, see
+        self.col.branch(kv)) a stronger condenser gives a smaller current and a smaller probe."""
+        self.cond = float(np.clip(excitation, *CAL["condenser_range"]))
         self._tick(0.2, "condenser %.3f" % self.cond)
         return self.cond
 

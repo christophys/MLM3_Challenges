@@ -1,4 +1,4 @@
-"""Tests of the column oracle (need emtwin: installed, or EMTWIN_PATH).
+"""Tests of the column oracle (EDMORE's tem_twin3.column_oracle; need EDMORE: $EDMORE or next to this repository).
 
     python -m pytest tests -q
 """
@@ -15,7 +15,7 @@ try:
     from mlm3 import _emtwin
     _emtwin.load()
 except ImportError:                                   # pragma: no cover
-    pytest.skip("emtwin not available", allow_module_level=True)
+    pytest.skip("EDMORE (with emtwin) not available", allow_module_level=True)
 
 from mlm3.column_oracle import ColumnOracle  # noqa: E402
 from mlm3.column_oracle.score import score  # noqa: E402

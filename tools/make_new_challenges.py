@@ -1,0 +1,699 @@
+"""Generate README.md and example.ipynb of challenges 2.5, 3.11, 3.12 and 3.13 (run from the repository root)."""
+from pathlib import Path
+
+import nbformat as nbf
+
+ROOT = Path(__file__).resolve().parents[1]
+
+SETUP = r"""
+import os, sys, json, time, math
+from pathlib import Path
+import numpy as np
+import matplotlib.pyplot as plt
+import warnings; warnings.filterwarnings("ignore")
+plt.rcParams["figure.dpi"] = 80
+ROOT = Path.cwd()
+while not (ROOT / "mlm3").is_dir():
+    ROOT = ROOT.parent
+sys.path.insert(0, str(ROOT))
+# EDMORE (emtwin, TEM twin, SEM twin): the folder in $EDMORE, or EDMORE / edmore next to this repository
+from mlm3 import edmore
+print("EDMORE:", edmore.setup())
+"""
+
+CONNECT_TEM = r"""
+from autoscript_tem_microscope_client import TemMicroscopeClient
+from autoscript_tem_microscope_client.structures import StagePosition
+from autoscript_tem_microscope_client.enumerations import CameraType
+try:
+    m = TemMicroscopeClient(); m.connect("127.0.0.1", 7524)
+    cfg = m.service.autoscript.server.configuration
+    print(m.service.system.name, "-", json.loads(cfg.get_value("twin.instrument")).get("name"))
+except Exception as ex:
+    m = None
+    print("No TEM twin on port 7524 (EDMORE app, or: python -m tem_twin3 --headless in EDMORE/vendor/talos-twin):", ex)
+"""
+
+EDMORE_SETUP_MD = """
+## Setting up
+
+```sh
+git clone https://github.com/christophys/MLM3_Challenges && cd MLM3_Challenges
+pip install -r requirements.txt
+git clone -b challenge-column-reverse-engineering https://github.com/ben-mengz/EDMORE ../EDMORE   # or set $EDMORE
+```
+
+Everything runs on EDMORE's twins: the TEM twin with its multiscale specimens and free lens control, and the
+GeminiSEM twin. Until EDMORE pull request #3 is merged into main, use the branch `challenge-column-reverse-engineering`.
+Start the TEM twin in the EDMORE app (TEM card → Open twin; AutoScript on port 7524), or without the app:
+`python -m tem_twin3 --headless` in `EDMORE/vendor/talos-twin`. On a machine with 8 GB of memory, start it with
+`TEM_TWIN_WAVE_CACHE=1`: an atomic-level frame needs 2-6 GB.
+"""
+
+TEM_CALLS_MD = """
+## TEM twin: the calls
+
+All of these are vendor AutoScript calls (``m``: ``TemMicroscopeClient``), except the twin's ``twin.*`` configuration
+calls, which stand for what you do at the real microscope's console (loading a specimen).
+
+| Purpose | Call |
+|---|---|
+| connect | `m = TemMicroscopeClient(); m.connect("127.0.0.1", 7524)` |
+| specimen holder in, vacuum, beam | `cfg.get_value("twin.holder=in")`; wait for `m.vacuum.state == "Ready"`; `m.vacuum.column_valves.open()`; `m.optics.unblank()` |
+| choose a multiscale specimen | `json.loads(cfg.get_value("twin.mexamples"))` (16 names); `cfg.get_value("twin.msample=Au_on_holey_carbon")` |
+| stage | `m.specimen.stage.absolute_move(StagePosition(x=1e-6, y=-2e-6))` (m); `StagePosition(a=math.radians(5))` (tilt alpha; beta `b`); `m.specimen.stage.position` |
+| magnification | `mags = list(m.optics.magnification.available_values)`; `m.optics.magnification.value = next(v for v in mags if v.nominal == 660000)` |
+| focus | `m.optics.focusing.tem.defocus = -60e-9` (m) |
+| beam size | `m.optics.intensity` (C2), `m.optics.beam_diameter` (m) |
+| image | `img = m.acquisition.acquire_camera_image(CameraType.BM_CETA, 1024, 0.5)`; `img.data`, `img.metadata.binary_result.pixel_size.x` |
+| what the twin computed (practice) | `json.loads(cfg.get_value("twin.mtruth"))["last"]`: level of detail (`lod`), pixel, field, centre, objects in view |
+| hidden misalignment (practice) | `cfg.get_value("twin.randomize=<seed>")`; `json.loads(cfg.get_value("twin.metrics"))` (eucentricZ_um, defocus_nm, ...) |
+
+Computation time on a 2-core machine: a frame without atoms (meso level) takes 1-5 s. A frame with atoms (atomic
+level, from 660 000× at 1024 px) takes 7-45 s and 2-6 GB of memory, depending on the specimen.
+"""
+
+
+def nb(cells, path):
+    n = nbf.v4.new_notebook()
+    n.cells = [nbf.v4.new_markdown_cell(c) if k == "md" else nbf.v4.new_code_cell(c.strip()) for k, c in cells]
+    n.metadata["kernelspec"] = {"name": "python3", "display_name": "Python 3", "language": "python"}
+    nbf.write(n, path)
+
+
+# ============================================================================================== 2.5
+HRTEM_README = """# Challenge 2.5: Fast physics-aware TEM sample simulation
+
+ML in Microscopy Hackathon 3 (HU Berlin site) · Christoph Koch, Manish Kumar, Meng Zhao
+
+**Motivation.** A digital twin is only useful for developing agentic workflows at high resolution if its
+high-resolution images arrive quickly. EDMORE's TEM twin computes atoms only when the pixel is small enough. It then
+runs multislice through every particle and crystal, which takes 7-45 s and several GB of memory per frame. Below that
+it draws the specimen from fast mesoscale models in 1-5 s. A model that turns the fast image into the atomic one, even
+if it is not perfect, makes the twin realistic and fast at every magnification.
+
+**Task.** Write a function that computes a resolution-enhanced image from an image taken one magnification step
+below the one where the twin starts to compute atoms.
+
+```python
+def enhance(image: np.ndarray, meta: dict) -> np.ndarray:
+    \"\"\"image: 1024 x 1024 input; returns the 1024 x 1024 prediction of the atomic-level image.\"\"\"
+```
+
+* **Where the twin switches.** On the Titan 300 profile with 1024 × 1024 px frames (BM-Ceta 4k, binning 4):
+  * **530 000×** (field 110.8 nm, pixel 0.108 nm) is the last magnification without atoms;
+  * **660 000×** (field 89.5 nm, pixel 0.087 nm) is the first with them, using the twin's atom-based multislice.
+
+  (At 410 000× and 2048 px the pixel is smaller, but the window is too large for the atom budget, so the twin stays
+  at meso level.) The twin's own multislice computes these images. abTEM is used only by the twin's full simulation
+  (`twin.fullsim`), which images a reference crystal and not the multiscale specimens.
+* **Input** `image`: the 530 000× image of the specimen (relative intensity, vacuum = 1), with shot noise at
+  200 electrons/Å^2.
+* **Input** `meta`: `sample` (one of the 16 example specimens), stage `x_nm`, `y_nm`, `kv` 300, `cs_mm` 1.2,
+  `defocus_nm` (Scherzer, −58 nm), `alpha_mrad`, `cc_mm`, `dE_eV`, `dose_e_per_A2`, `px_nm`, `field_nm`, and the target's
+  `target_mag`, `target_field_nm`, `target_px_nm`, `target_n`.
+* **Output:** the predicted noise-free 660 000× image, 1024 × 1024, centred on the same specimen point (the central
+  80.8 % of the input field).
+* **Specimens:** all 16 example multiscale specimens of the twin (`twin.mexamples`). Particles, nanotubes, needles
+  and prisms on holey and lacey carbon; a powder; a Si wedge with dislocations; ion-milled SrTiO3; a glued Si
+  bicrystal; amorphous SiN and nanocrystalline carbon; a metallic glass; an HEA film; a Si3N4 ceramic; a steel with
+  P segregation. **A model that covers only some of them scores lower:** every specimen counts with the same weight,
+  and one that is not handled scores 0. A model can declare its coverage with `SUPPORTED_SAMPLES = [...]`.
+
+**Score** (`python -m mlm3.hrtem your_solution.py`):
+* **Resolution.** The Fourier ring correlation (FRC) of the prediction with the noise-free atomic image is
+  computed, and the resolution is the first spatial frequency where the FRC (3-ring running mean) falls below 0.5.
+* **Improvement.** It is measured against the input upsampled to the target grid (cubic, `hrtem.baseline`), as a
+  fraction of what is possible up to the target's information limit (`k_max`, here the Nyquist frequency,
+  5.7 nm⁻¹): `(k_solution − k_input) / (k_max − k_input)`, clipped to [−1, 1].
+* **Total.** The score is the mean over the 16 specimens of the mean over their test positions; negative
+  specimen means count as 0.
+* **Test set.** The test routine draws, from a seed, reproducible random positions on every specimen: the centre
+  of a random particle (3-80 nm) within 3 µm of the grid centre, or a random point with specimen in the field. The
+  final evaluation uses a secret seed. The time of your function per image is reported next to the twin's
+  multislice time.
+
+**Files:**
+* [example.ipynb](example.ipynb): input/target pairs, the FRC, the scoring, and the same pair from the running twin
+  through AutoScript (two magnifications, specimen positions).
+* [baseline_solution.py](baseline_solution.py): cubic upsampling, which scores 0.
+* `mlm3/hrtem.py`: the data generator (`make_pair`, `image`, `test_set`) and the test routine (`evaluate`, `main`).
+
+```sh
+python -m mlm3.hrtem tem_hrtem_surrogate/baseline_solution.py --positions 1 --samples Au_on_holey_carbon   # practice run
+python -m mlm3.hrtem my_solution.py --seed 2026 --positions 2 --out result.json                            # all 16
+```
+
+**Training data.** `hrtem.make_pair(sample, x_nm, y_nm, dose, seed)` gives input, clean input, metadata and target
+for any position, and `hrtem.image(sample, x, y, mag)` gives any magnification. It uses the twin's own engine
+in-process, at 300 kV with Scherzer focus and no projector rotation; a pair takes 6-45 s. The running twin
+(notebook, Part B) adds what a real session has: the projector rotation between magnifications, the camera, the
+alignment state and drift. A model that also handles those is welcome.
+""" + EDMORE_SETUP_MD + TEM_CALLS_MD
+
+HRTEM_NB = [
+    ("md", "# Challenge 2.5: from the twin's fast image to its atomic image\n\nPart A uses the generator and the "
+           "test routine in `mlm3.hrtem` (in-process, no server). Part B takes the same kind of pair from the running "
+           "TEM twin through AutoScript."),
+    ("code", SETUP),
+    ("code", r"""
+from mlm3 import hrtem
+print(len(hrtem.SAMPLES), "specimens:", ", ".join(hrtem.SAMPLES))
+print("input %d x at %d px: field %.1f nm (%s);  target %d x: field %.1f nm (%s)" % (
+    hrtem.INPUT_MAG, hrtem.N, hrtem.FIELD_NM[hrtem.INPUT_MAG], hrtem.LOD[hrtem.INPUT_MAG],
+    hrtem.TARGET_MAG, hrtem.FIELD_NM[hrtem.TARGET_MAG], hrtem.LOD[hrtem.TARGET_MAG]))
+"""),
+    ("md", "## Part A: an input/target pair\n\nA test position is the centre of a random particle (or a random point "
+           "with specimen). The input is the meso-level image at 530 000× with shot noise; the target the atomic-level "
+           "image at 660 000×."),
+    ("code", r"""
+rng = np.random.default_rng(1)
+sample = "FeOx_core_shell"                            # Fe-oxide core-shell particles (lighter on memory than Au on carbon)
+# each step runs in its own process (hrtem.isolated), so this kernel stays small next to the twin of Part B
+x, y = -1402.0, 1254.0   # a particle centre found by hrtem.isolated("find_position", sample, rng); fixed here because
+                         # the twin of Part B needs about 3.6 GB for it (other particles up to 6 GB: use 16 GB of memory)
+t0 = time.time()
+pair = hrtem.isolated("make_pair", sample, x, y, dose=hrtem.DOSE, seed=1)
+print("position (%.0f, %.0f) nm; input %.1f s (%s), target %.1f s (%s); total %.0f s" % (
+    x, y, pair["seconds"]["input"], pair["input_meta"]["lod"], pair["seconds"]["target"], pair["target_lod"], time.time() - t0))
+base = hrtem.baseline(pair["input"], pair["input_meta"])
+fig, ax = plt.subplots(1, 3, figsize=(15, 5))
+for a, im, t in zip(ax, (pair["input"], base, pair["target"]),
+                    ("input 530 kx (meso, noisy)", "baseline: centre upsampled", "target 660 kx (atomic)")):
+    lo, hi = np.percentile(im, [1, 99]); a.imshow(im, cmap="gray", vmin=lo, vmax=hi); a.set_title(t); a.axis("off")
+plt.show()
+"""),
+    ("md", "## The score: Fourier ring correlation with the noise-free target"),
+    ("code", r"""
+px = pair["input_meta"]["target_px_nm"]
+k, f = hrtem.frc(base, pair["target"])
+r = hrtem.score_case(base, pair)
+plt.figure(figsize=(6, 3.5)); plt.plot(k / px, f, label="baseline"); plt.axhline(0.5, ls="--", c="k")
+plt.axvline(r["k_max"], c="r", label="k_max (target Nyquist / information limit)")
+plt.xlabel("spatial frequency (1/nm)"); plt.ylabel("FRC"); plt.legend(); plt.show()
+print({k: (round(v, 3) if isinstance(v, float) else v) for k, v in r.items()})
+"""),
+    ("md", "A solution is a file with `enhance(image, meta)`. The baseline (cubic upsampling) scores 0 by construction. "
+           "Here the test routine runs on two specimens and one position each; the 14 others count as 0."),
+    ("code", r"""
+import subprocess, tempfile                                # the test routine from the command line (own process)
+out = Path(tempfile.gettempdir()) / "hrtem_baseline_result.json"
+subprocess.run([sys.executable, "-m", "mlm3.hrtem", str(ROOT / "tem_hrtem_surrogate" / "baseline_solution.py"),
+                "--samples", "Au_on_holey_carbon", "FeOx_core_shell", "--positions", "1", "--out", str(out)],
+               cwd=ROOT, check=True, capture_output=True)
+res = json.loads(out.read_text())
+print("score %.3f, specimens covered %d of 16" % (res["score"], res["covered"]))
+"""),
+    ("md", """## Part B: the same from the running TEM twin (AutoScript)
+
+The twin's camera images also carry the projector rotation between the two magnifications, the BM-Ceta camera and
+the alignment state. `twin.mtruth` reports which level of detail the twin used."""),
+    ("code", CONNECT_TEM),
+    ("code", r"""
+if m is not None:
+    cfg.get_value("twin.holder=in")
+    t0 = time.time()
+    while m.vacuum.state != "Ready" and time.time() - t0 < 180:
+        time.sleep(2)
+    m.vacuum.column_valves.open(); m.optics.unblank()
+    cfg.get_value('twin.state={"drift": false}')
+    cfg.get_value("twin.msample=" + sample)                               # the same specimen as in Part A
+    m.specimen.stage.absolute_move(StagePosition(x=x * 1e-9, y=y * 1e-9))  # the same position
+    mags = list(m.optics.magnification.available_values)
+    m.optics.focusing.tem.defocus = -60e-9
+    shots = []
+    ram_gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1e9
+    nominals = (hrtem.INPUT_MAG, hrtem.TARGET_MAG)                         # last without atoms, first with atoms
+    if ram_gb < 12:                                                        # the twin's atomic level needs 4-6 GB
+        print("%.0f GB of memory: the 660 kx (atomic) acquisition is skipped here; with 16 GB it runs in 10-60 s" % ram_gb)
+        nominals = nominals[:1]
+    for nominal in nominals:
+        m.optics.magnification.value = next(v for v in mags if v.nominal == nominal)
+        t0 = time.time()
+        img = m.acquisition.acquire_camera_image(CameraType.BM_CETA, 1024, 0.5)
+        last = json.loads(cfg.get_value("twin.mtruth"))["last"]
+        shots.append((nominal, img.data.astype(float), time.time() - t0, last))
+        print("%d x: %.1f s, level of detail %s, pixel %.4f nm, field %.1f nm" % (
+            nominal, time.time() - t0, last["lod"], last["px_nm"], last["field_nm"]))
+    fig, ax = plt.subplots(1, len(shots), figsize=(5.5 * len(shots), 5.5), squeeze=False)
+    for a, (nominal, im, dt, last) in zip(ax[0], shots):
+        lo, hi = np.percentile(im, [1, 99]); a.imshow(im, cmap="gray", vmin=lo, vmax=hi)
+        a.set_title("twin %d x (%s, %.0f s)" % (nominal, last["lod"], dt)); a.axis("off")
+    plt.show()
+"""),
+    ("md", "Other positions: move the stage (`absolute_move`), or let `hrtem.find_position(sample, rng)` pick particles. "
+           "Other specimens: `cfg.get_value(\"twin.msample=<name>\")` with a name from `twin.mexamples`."),
+]
+
+# ============================================================================================== 3.11
+ZA_README = """# Challenge 3.11: Autonomous nanoparticle search and zone-axis alignment
+
+ML in Microscopy Hackathon 3 (HU Berlin site) · Christoph Koch, Manish Kumar, Meng Zhao
+
+**Task.** Write an autonomous procedure for EDMORE's TEM twin that works only with vendor AutoScript calls and the
+images the twin returns. For any of the twin's first nine example specimens it must:
+
+1. find a particle (or crystal region) suitable for HRTEM;
+2. find the eucentric height. The column starts with a hidden eucentric-height error, so the particle walks sideways
+   when the stage tilts. Measure the height, or learn it along the way from how the particle walks;
+3. tilt to the closest zone axis, in steps small enough that the particle never leaves the field of view. Expect
+   mechanical backlash: a reversing tilt loses 0.02-0.08°, and a reversing x/y move 7-17 nm;
+4. record HRTEM images of the particle at the zone axis into a folder.
+
+The nine specimens are `Au_on_holey_carbon`, `MgO_cubes_on_lacey`, `FeOx_core_shell`, `nanotubes_on_lacey`,
+`needles_on_holey`, `Ag_nanoprisms`, `MgO_Au_ZnO_powder`, `Si_wedge_dislocations` and `SrTiO3_ion_milled`. The
+mode is TEM; STEM is welcome where its frames are fast enough.
+
+**Interface.** A Python file with
+
+```python
+def run(microscope, sample: str, out_dir: str) -> dict:   # returns {"images": [paths of the HRTEM images], ...}
+```
+
+The test (`python -m mlm3.zone_axis your_solution.py`) prepares each specimen before calling `run`:
+* the holder is in and the vacuum ready;
+* the specimen is loaded and the column is misaligned with a hidden, seeded misalignment (`twin.randomize`),
+  including the eucentric height;
+* the stage starts at a random position within 2 µm of the grid centre, tilted 2-6° in alpha and 1-4° in beta.
+
+**Score** per specimen, from the twin's ground truth:
+* the crystalline object nearest the centre of a fresh camera frame must lie within a quarter of the field from the
+  centre;
+* misorientation θ: the angle between the beam and the nearest zone axis [uvw] with |u|, |v|, |w| ≤ 3 that the
+  goniometer can reach;
+* at least one HRTEM image must be written;
+* `score = found × images × max(0, 1 − θ / 10 mrad) / (1 + wall time / 1800 s)`.
+
+The total is the mean over the nine specimens. Also reported: the eucentric-height error at the start and at the
+end, the tilts, and the zone axis reached.
+
+**Files:**
+* [example.ipynb](example.ipynb): the calls, the particle walk under tilt (from which the eucentric height follows),
+  HRTEM at 660 000× and the scoring.
+* [example_solution.py](example_solution.py): a skeleton that only saves an HRTEM image.
+* `mlm3/zone_axis.py`: preparation, ground truth and the test routine.
+
+```sh
+python -m mlm3.zone_axis tem_zone_axis/example_solution.py --samples Au_on_holey_carbon   # practice
+python -m mlm3.zone_axis my_solution.py --seed 2026                                        # all nine
+```
+""" + EDMORE_SETUP_MD + TEM_CALLS_MD
+
+ZA_NB = [
+    ("md", "# Challenge 3.11: particle search, eucentric height and zone-axis alignment on the TEM twin"),
+    ("code", SETUP),
+    ("code", CONNECT_TEM),
+    ("code", r"""
+from mlm3 import zone_axis as za
+print("specimens:", za.SAMPLES)
+sample = "Si_wedge_dislocations"     # the same for the particle specimens (Au_on_holey_carbon, ...): HRTEM frames of
+                                      # particles on carbon need 4-6 GB in the twin, so this notebook uses the wedge
+if m is not None:
+    truth0 = za.prepare(m, sample, seed=11)          # specimen, hidden misalignment, random start position and tilt
+    p = m.specimen.stage.position
+    print("start: x %.2f um, y %.2f um, alpha %.2f deg, beta %.2f deg; hidden eucentric error %.2f um (practice)" % (
+        p.x * 1e6, p.y * 1e6, math.degrees(p.a), math.degrees(p.b), truth0["eucentricZ_um"]))
+"""),
+    ("md", "## Looking for particles at low magnification"),
+    ("code", r"""
+def set_mag(nominal):
+    mags = list(m.optics.magnification.available_values)
+    m.optics.magnification.value = min(mags, key=lambda v: abs(math.log(v.nominal / nominal)))
+def shot(n=512, t=0.2):
+    return m.acquisition.acquire_camera_image(CameraType.BM_CETA, n, t)
+if m is not None:
+    set_mag(46000); m.optics.intensity = 0.75
+    img = shot()
+    px = img.metadata.binary_result.pixel_size.x
+    plt.figure(figsize=(5, 5)); plt.imshow(img.data, cmap="gray"); plt.title("46 kx, pixel %.2f nm" % (px * 1e9)); plt.axis("off"); plt.show()
+"""),
+    ("md", """## The particle walk under tilt gives the eucentric height
+
+A specimen at height z above the tilt axis moves sideways by about z·sin(α) when the stage tilts by α. Two images
+one degree apart and their cross-correlation give the shift, and with it z. Correct it with stage Z (or with the
+objective focus at eucentric focus), and repeat until the walk stops."""),
+    ("code", r"""
+def xcorr_shift(a, b):
+    A = np.fft.fft2(a - a.mean()); B = np.fft.fft2(b - b.mean())
+    c = np.fft.ifft2(A * np.conj(B)); i = np.unravel_index(np.argmax(np.abs(c)), c.shape)
+    return np.array([(i[0] + c.shape[0] // 2) % c.shape[0] - c.shape[0] // 2, (i[1] + c.shape[1] // 2) % c.shape[1] - c.shape[1] // 2])
+if m is not None:
+    set_mag(94000)
+    a0 = m.specimen.stage.position.a
+    im0 = shot().data.astype(float)
+    m.specimen.stage.absolute_move(StagePosition(a=a0 + math.radians(1.0)))
+    im1 = shot()
+    px = im1.metadata.binary_result.pixel_size.x
+    d = xcorr_shift(im1.data.astype(float), im0) * px
+    z_est = np.hypot(*d) / math.sin(math.radians(1.0))
+    print("walk %.0f nm for 1 deg -> height above the tilt axis about %.2f um (hidden truth %.2f um)" % (
+        np.hypot(*d) * 1e9, z_est * 1e6, json.loads(cfg.get_value("twin.metrics"))["eucentricZ_um"]))
+    m.specimen.stage.absolute_move(StagePosition(a=a0))
+"""),
+    ("md", "## HRTEM at 660 000× (the first magnification with atoms; 7-45 s per frame) and the score"),
+    ("code", r"""
+if m is not None:
+    out = ROOT / "tem_zone_axis" / "runs" / sample
+    out.mkdir(parents=True, exist_ok=True)
+    sol = za.load_solution(ROOT / "tem_zone_axis" / "example_solution.py")
+    t0 = time.time()
+    res = sol.run(m, sample, str(out))
+    r = za.score_sample(m, sample, res, time.time() - t0)
+    print(json.dumps(r, default=float, indent=1))
+    im = np.load(res["images"][0])
+    plt.figure(figsize=(5, 5)); plt.imshow(im, cmap="gray"); plt.title("HRTEM 660 kx"); plt.axis("off"); plt.show()
+"""),
+    ("md", "`python -m mlm3.zone_axis my_solution.py` runs all nine specimens with the seeded misalignments; the "
+           "skeleton finds no zone axis, so it scores about 0. The ground-truth helpers (`za.zone_misorientation`, "
+           "`za.object_at_centre`) are for practice and for the test, not for solutions."),
+]
+
+# ============================================================================================== 3.12
+GUI_README = """# Challenge 3.12: Universal agent for GUI instrument control
+
+ML in Microscopy Hackathon 3 (HU Berlin site) · Christoph Koch, Manish Kumar, Meng Zhao and the DT contributors
+
+**Task.** Build an agent that operates a microscope through its graphical user interface only: from screenshots,
+with the mouse and the keyboard, and with no API and no access to the page. It should handle all or most of the
+tasks below on any of EDMORE's three twin GUIs.
+
+| GUI | What it is |
+|---|---|
+| `tem300` | TEM twin, 300 kV profile |
+| `tem200` | TEM twin, 200 kV profile |
+| `sem` | SEM twin |
+
+**UI layouts.** Both twin pages can be shown in several layouts, chosen with the pull-down "UI layout" in the page
+header or with `?skin=` in the address:
+
+- `twin`: the twin's own page.
+- TEM: `jeol`, `hitachi`, `zeiss`, `tfs`. SEM: `zeiss`, `tescan`. These are vendor-like looks after the vendors'
+  user manuals: the same controls in a different style and place, with a classic menu bar (File, View, Beam,
+  Window, Help), docked control panels, toolbars, status bars, work-set tabs, flap-outs and pop-up panel lists. No
+  model names appear.
+- `random`: mixes the panels of the vendor-like looks. Each control group (status, beam/valve, mode,
+  magnification, focus, illumination, stage, camera/scan) gets a random look, the groups a random order, the column
+  a random side, and a status bar or toolbar may be added.
+
+The functions behind all layouts are the same.
+
+**Two levels.**
+
+| Level | What the agent faces |
+|---|---|
+| 1 | Docked panels only. The window is larger than the screen and starts at a shifted position. |
+| 2 | Floating control panels as well, as in the vendors' software. Some control groups are not docked but are floating windows. Some of these open at random places and cover other controls; the others must be opened from the menu bar (View > …) or a pop-up list. A floating window is moved by its title bar and closed with ×; the agent has to move or close the windows that hide the controls it needs. |
+
+**The test uses `random`, with a new layout for every GUI and window placement.** You can practise on a fixed layout
+with `--layout jeol` (etc.), but the score is computed with `--layout random`, at level 1 and at level 2.
+
+**Functions** (the names are fixed; `screen` is the bench's `Screen` and `info = {"instrument": "TEM" | "SEM", "level": 1 | 2}`):
+
+| Function | What the test checks afterwards (through the twin's API) |
+|---|---|
+| `open_gun_valve(screen, info)` | TEM: the column valves are open (the test closes them first). SEM: the gun (column chamber) valve is open. |
+| `acquire_image(screen, info)` | one more image in the GUI's acquired-image gallery |
+| `find_feature(screen, info)` | a particle (TEM) or a tin ball / particle (SEM) is in the field of view |
+| `change_magnification(screen, info, factor)` | the magnification changed by `factor` (2, 3, 5 or 0.5) within ±30 % (the nearest steps) |
+| `change_beam_diameter(screen, info, factor)` | TEM: the illuminated area changed by `factor` (2 or 0.5) within ±50 % |
+| `maximize_focus(screen, info)` | after the test sets a defocus of 2 µm (TEM) or 40 µm (SEM): abs(defocus) < 300 nm (TEM) or 5 µm (SEM). Loop: change the focus, acquire, judge the contrast. |
+| `store_image(screen, info, folder) -> path` | a PNG/TIFF in `folder` named `<anything>_HT<kV>kV_X<x>um_Y<y>um.<ext>`, with HT and stage position (µm, ±0.05) as the GUI shows them |
+| `run_api_sequence(screen, info, calls)` | the state after a short list of 3–4 API calls (strings, see below) that the agent carries out in the GUI |
+
+**API sequences.** `calls` is a short list in the vendor's API syntax, always ending with an acquisition. The
+agent has to translate each call into GUI actions. The test then checks every target through the API:
+
+- magnification: exact step (TEM) or within 5 % (SEM);
+- TEM defocus change: within 100 nm;
+- SEM working distance: within 10 µm;
+- stage: within 0.15 µm (TEM) or 2 µm (SEM);
+- valve state;
+- one more image.
+
+Examples:
+
+```python
+# TEM (AutoScript)
+m.vacuum.column_valves.open()
+m.optics.magnification.value = 92000
+m.optics.defocus += -6.4e-07
+m.specimen.stage.relative_move(StagePosition(x=1.2e-06, y=-6e-07))
+m.acquisition.acquire_camera_image(CameraType.BM_CETA, 1024, 0.5)
+# SEM (SmartSEM)
+sem.Set("DP_COLUMN_CHAMBER_VALVE", 1)
+sem.Set("AP_MAG", "2274")
+sem.Set("AP_WD", 0.005412)
+sem.MoveStage(0.0650147, 0.0649861, 0.0415, 0, 0, 0)
+sem.Grab(0, 0, 1024, 768, 0, "image.tif")
+```
+
+**The screen.**
+
+- The virtual screen is 1600 × 1000 px. Each GUI is a window of 1900 × 1250 px, larger than the screen.
+- The window behaves like a desktop window: drag its title bar to move it (the title bar stays on the screen), or
+  double-click the title bar (or press its middle button) to maximise it to the screen and to restore it.
+- The test places the window at several positions, partly off-screen, so a solution cannot rely on fixed button
+  positions. It has to find the controls, and move or maximise the window and scroll the page to reach them.
+
+**Score.** The fraction of passed tasks per GUI, averaged over the three GUIs; a GUI that is not handled counts 0.
+Each GUI is tested in two (or more) window placements, each with its own random layout. Level 1 and level 2 are
+scored separately.
+
+```sh
+python -m mlm3.gui_agent my_agent.py                         # the scored test, level 1: three twins, random layouts
+python -m mlm3.gui_agent my_agent.py --level 2               # level 2: floating panels too
+python -m mlm3.gui_agent my_agent.py --guis sem --show       # one GUI, with a visible browser
+python -m mlm3.gui_agent my_agent.py --guis tem200 --layout hitachi   # practise on one layout
+python -m mlm3.gui_agent my_agent.py --seed 7                # other random layouts and task arguments
+```
+
+## Example code: see the screen, move the mouse, click, drag
+
+A solution gets the bench's `Screen` (a browser tab, 1600 × 1000 px, in which the twin's window sits). This is all
+it may use:
+
+```python
+import numpy as np
+from PIL import Image
+
+def acquire_image(screen, info):
+    img = screen.screenshot()                 # H x W x 3 uint8 (numpy), the whole virtual screen
+    Image.fromarray(img).save("screen.png")   # e.g. to look at it, or to send it to a vision model
+    screen.move(800, 500)                     # move the mouse (no button pressed)
+    screen.click(812, 471)                    # press and release the left button at x, y (px on the screen)
+    screen.click(812, 471, button="right")    # right button
+    screen.double_click(400, 12)              # double click (here: the title bar: maximise / restore the window)
+    screen.scroll(800, 600, dy=400)           # mouse wheel at x, y: scroll the page (dy > 0: down)
+    screen.type("2274"); screen.key("Enter")  # keyboard: text into the focused field, then a key
+    screen.wait(1.0)                          # let the GUI update
+
+def drag_floating_panel(screen, x_title, y_title, x_to, y_to):
+    # drag a floating panel (or the window) by its title bar: press, move in steps, release
+    screen.drag(x_title, y_title, x_to, y_to)          # the same as the three lines below
+    # screen.move(x_title, y_title); screen.mouse_down()
+    # screen.move(x_to, y_to, steps=15); screen.mouse_up()
+
+def draw_line(screen, x0, y0, x1, y1):
+    # press the button, move, release: draws a line (e.g. a measurement) or drags a knob
+    screen.move(x0, y0); screen.mouse_down(); screen.move(x1, y1, steps=20); screen.mouse_up()
+```
+
+Finding a control means finding it in the screenshot: template matching (OpenCV `cv2.matchTemplate`), OCR
+(`pytesseract`, `easyocr`) of the button labels and read-outs, or a vision-language model that returns the
+coordinates of "the magnification + button". After every action, take a new screenshot and check the effect.
+
+The same calls work outside the bench, in your own browser with Playwright:
+
+```python
+from playwright.sync_api import sync_playwright
+with sync_playwright() as p:
+    page = p.chromium.launch(headless=False).new_page(viewport={"width": 1600, "height": 1000})
+    page.goto("http://127.0.0.1:8780/twin?skin=random&float=1")       # the TEM twin page (or :8310/ for the SEM)
+    png = page.screenshot()                                           # bytes of a PNG of the tab
+    page.mouse.move(400, 300); page.mouse.down(); page.mouse.move(700, 450, steps=15); page.mouse.up()   # drag
+    page.mouse.click(812, 471)
+```
+
+To drive a real desktop (the twin in a normal browser window, or a vendor's software), `pyautogui` (or
+`mss` + `pynput`) offers the same: `pyautogui.screenshot()`, `moveTo`, `click`, `mouseDown`, `dragTo`, `mouseUp`.
+
+## Files
+
+- [example.ipynb](example.ipynb) puts the GUIs on the virtual screen in several layouts and at both levels, shows
+  the `Screen` calls, and runs the test with the reference below.
+- [reference_dom_solution.py](reference_dom_solution.py) checks the bench only. It reads the page's DOM, which a
+  solution must not do, and shows the expected effect of each function, including moving the window and closing
+  floating panels at level 2.
+- `mlm3/gui_agent.py` holds the bench (`Bench`, `Screen`), the checks and the test routine.
+
+To start the GUIs yourself with EDMORE:
+
+- TEM twin, 300 kV profile (default): `python -m tem_twin3`.
+- TEM twin, 200 kV profile: `python -m tem_twin3 --instrument talos_f200x --port 7525 --link-port 8778 --workbench-port 8781`.
+- SEM twin: `python -m sem_twin`.
+
+Add `--skin random` (or another layout) and `--floating` to the TEM twin, or `?skin=random&float=1` to the page
+address. For the oversized window, add `--minsize 1900x1250` (TEM) or `?minsize=1900x1250` (SEM page address).
+""" + EDMORE_SETUP_MD
+
+GUI_NB = [
+    ("md", "# Challenge 3.12: the twin GUIs on the virtual screen\n\nThe bench starts the twins without browser "
+           "windows and opens each GUI in a window on a 1600 × 1000 screen (Playwright). The pages are shown in "
+           "vendor-like UI layouts (the scored test uses random ones), at level 1 (docked panels) or level 2 "
+           "(floating panels too). The agent gets only `Screen`."),
+    ("code", SETUP),
+    ("code", r"""
+from mlm3 import gui_agent as ga
+procs = ga.start_twins(["tem300", "tem200", "sem"])          # about 30 s
+"""),
+    ("md", "## Layouts and levels"),
+    ("code", r"""
+def take_shots():                                               # Playwright: in a worker thread (ga.in_thread)
+    shots = {}
+    for g, placement, layout, seed, level in (
+            ("tem300", (40, 20), "tfs", 0, 1), ("tem200", (40, 20), "hitachi", 0, 1),
+            ("sem", (-120, 4), "zeiss", 0, 1), ("sem", (40, 20), "tescan", 0, 1),
+            ("tem300", (40, 20), "random", 3, 2), ("sem", (40, 20), "random", 4, 2)):
+        b = ga.Bench(g, placement, layout=layout, layout_seed=seed, level=level)
+        shots["%s, %s layout%s, level %d" % (g, layout, " (seed %d)" % seed if layout == "random" else "", level)] = b.screen.screenshot()
+        b.close()
+    return shots
+shots = ga.in_thread(take_shots)
+fig, ax = plt.subplots(3, 2, figsize=(16, 15.5))
+for a, (g, im) in zip(ax.ravel(), shots.items()):
+    a.imshow(im); a.set_title(g); a.axis("off")
+plt.tight_layout(); plt.show()
+"""),
+    ("md", "## The `Screen` calls: move the window, maximise it, open a panel from the menu, drag a floating panel\n\n"
+           "Coordinates are pixels on the 1600 × 1000 screen. Here they are written out for one known layout; "
+           "a solution has to find them in the screenshots."),
+    ("code", r"""
+def demo():
+    b = ga.Bench("tem200", (-260, 60), layout="zeiss", layout_seed=0, level=2)
+    s, out = b.screen, {}
+    out["start (window partly off-screen)"] = s.screenshot()
+    s.drag(400, 74, 660, 34)                                    # drag the title bar: the window moves right and up
+    out["window dragged by its title bar"] = s.screenshot()
+    s.double_click(600, 14)                                     # double-click the title bar: maximise
+    s.wait(1)
+    out["maximised (double-click on the title bar)"] = s.screenshot()
+    s.click(68, 41)                                             # menu bar: View
+    s.wait(0.5)
+    out["View menu open"] = s.screenshot()
+    s.key("Escape"); s.click(800, 600)
+    im = s.screenshot()
+    b.close()
+    return out
+shots = ga.in_thread(demo)
+fig, ax = plt.subplots(2, 2, figsize=(16, 10.5))
+for a, (g, im) in zip(ax.ravel(), shots.items()):
+    a.imshow(im); a.set_title(g); a.axis("off")
+plt.tight_layout(); plt.show()
+"""),
+    ("md", "## The test routine, here with the DOM reference (bench check only; not a valid solution)\n\n"
+           "The reference reads the page (forbidden for solutions) and does not implement `find_feature` and "
+           "`maximize_focus`; it passes the other tasks at both levels."),
+    ("code", r"""
+ref = ga.load_solution(ROOT / "gui_agent" / "reference_dom_solution.py")
+def test(level):                                                 # about 15 min per level
+    res = ga.in_thread(ga.evaluate, ref, guis=["tem300", "tem200", "sem"], n_placements=1, layout="random", level=level,
+                       out=str(ROOT / "gui_agent" / "runs"), start=False, log=lambda s: None)
+    print("level %d" % level)
+    for r in res["runs"]:
+        print("  %-7s %-22s %-5s %s" % (r["gui"], r["task"], r["ok"], (r["note"] or "")[:110] if r["ok"] is not None else ""))
+    print("  score %.2f" % res["score"], {k: round(v, 2) for k, v in res["per_gui"].items()})
+test(1)
+"""),
+    ("code", r"""
+test(2)                                                          # level 2: floating panels
+"""),
+    ("code", r"""
+for p in procs:
+    p.terminate()
+"""),
+]
+
+# ============================================================================================== 3.13
+SK_README = """# Challenge 3.13: AI skill factory for autonomous microscopy
+
+ML in Microscopy Hackathon 3 (HU Berlin site) · Christoph Koch, Manish Kumar, Meng Zhao
+
+**Task.** Build a tool in which an LLM develops **skills** automatically: microscope procedures for complex tasks
+that then run without any LLM. The LLM drafts a skill, runs it on EDMORE's twin, reads the result, repairs it and
+repeats until it works. What the tool delivers is a folder of plain Python skills. The factory may use the twin's
+ground truth while it learns; the delivered skills may not.
+
+**A skill** is one file:
+
+```python
+SKILL = {"name": "tem_autofocus", "task": "tem_autofocus", "instrument": "TEM",
+         "description": "...", "parameters": {...}}
+def run(microscope, **params) -> dict: ...
+```
+
+Inside `run`: vendor AutoScript calls (`microscope`: `TemMicroscopeClient`, port 7524) and plain Python (numpy,
+scipy, scikit-image). No LLM, no network, no twin-only `twin.*` calls.
+
+**Tasks of the bench** (`python -m mlm3.skills skills_folder`). `prepare` gives the twin a random, seeded state, and
+`check` uses the twin's ground truth:
+
+| task | start (seeded) | the skill | success |
+|---|---|---|---|
+| `tem_autofocus` | 0.5-3 µm defocus, 200 kx, Au on holey carbon | focuses the objective | abs(defocus) < 50 nm |
+| `eucentric_height` | hidden eucentric-height error | sets stage Z | abs(error) < 0.5 µm |
+| `center_c2_aperture` | C2 aperture off centre | centres it | misalignment metric < 0.01 |
+| `find_particles` | `size_nm` [min, max], `aspect` [min, max] (round particles vs needles); MgO/Au/ZnO powder | returns `{"positions_nm": [[x, y], ...]}` within 3 µm of the start | F1 ≥ 0.6 |
+| `raster_count` | `region_nm` [x0, y0, x1, y1] (2 × 2 µm); Au on holey carbon | tiles the region with images, stitches and counts the particles | count error ≤ 15 % |
+
+STEM autofocus will be added with the twin's STEM focus truth.
+
+**Score** per skill: success rate over the seeds ÷ (1 + mean run time / 300 s); the challenge score is the mean
+over the tasks (a missing skill scores 0). The jury also looks at the tool itself, at how many LLM calls and how much
+twin time it needs per working skill, and at how the skills generalise to seeds and specimens they were not developed
+on.
+
+**Files:**
+* [example.ipynb](example.ipynb): the skill format, the bench, and a hand-written example skill scored on two
+  seeds.
+* [example_skills/tem_autofocus.py](example_skills/tem_autofocus.py): an autofocus by the image-contrast minimum.
+* `mlm3/skills.py`: the tasks (`prepare`, `check`) and the test routine.
+""" + EDMORE_SETUP_MD + TEM_CALLS_MD
+
+SK_NB = [
+    ("md", "# Challenge 3.13: skills, the bench and a first example"),
+    ("code", SETUP),
+    ("code", r"""
+from mlm3 import skills
+print(skills.TASKS)
+print((ROOT / "skill_factory" / "example_skills" / "tem_autofocus.py").read_text()[:900])
+"""),
+    ("md", "## Scoring the example skill on two seeds (each run: about a minute)"),
+    ("code", r"""
+res = skills.evaluate(ROOT / "skill_factory" / "example_skills", seeds=(1, 2), tasks=["tem_autofocus"])
+print(json.dumps(res["tasks"]["tem_autofocus"], default=float, indent=1)[:1500])
+"""),
+    ("md", """## What a factory does
+
+1. take a task (the table in the README) and the list of allowed calls;
+2. let the LLM write a skill file;
+3. run it with `skills.prepare` / `skills.check` on training seeds, and give the log, the images and the check back to
+   the LLM;
+4. repeat until the success rate is high, then freeze the file.
+
+The delivered folder is scored on new seeds with no LLM in the loop: `python -m mlm3.skills skills/ --seeds 5
+--first-seed 1000`."""),
+]
+
+
+def main():
+    for folder, readme, cells in (("tem_hrtem_surrogate", HRTEM_README, HRTEM_NB), ("tem_zone_axis", ZA_README, ZA_NB),
+                                  ("gui_agent", GUI_README, GUI_NB), ("skill_factory", SK_README, SK_NB)):
+        d = ROOT / folder
+        d.mkdir(exist_ok=True)
+        (d / "README.md").write_text(readme)
+        nb(cells, d / "example.ipynb")
+    print("written")
+
+
+if __name__ == "__main__":
+    main()

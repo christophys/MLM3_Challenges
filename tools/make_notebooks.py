@@ -25,7 +25,7 @@ ROOT = Path.cwd()
 while not (ROOT / "mlm3").is_dir():                # the repository root, from any challenge folder
     ROOT = ROOT.parent
 sys.path.insert(0, str(ROOT))
-# emtwin: installed, or EMTWIN_PATH, or a folder emtwin_koch / emtwin next to the repository (see README)
+# EDMORE (emtwin, TEM twin, SEM twin): the folder in $EDMORE, or EDMORE / edmore next to this repository (see README)
 """
 
 # ------------------------------------------------------------------------------------------------ Titan
@@ -313,7 +313,8 @@ sem.set_eht(15.0)
 rows = []
 for ap in (1, 2, 0):
     sem.set_aperture(ap)
-    for c in (1, 4, 8, 10, 12, 14, 16, 18):
+    c1, c2 = sem.col.branch(sem.eht_kv)                           # operating branch of the condenser
+    for c in np.round(np.geomspace(c1, c2, 6), 2):
         sem.set_condenser(c)
         p = sem._probe()                                            # practice: the probe model behind the image
         rows.append((sem.state()["aperture_um"], c, sem.probe_current() * 1e9, probe_diameters(p)["d50_m"] * 1e9))
@@ -324,7 +325,7 @@ for r in rows:
             ("md", "Choose a setting, then **focus from images**: a through-focus series with a sharpness measure "
                    "(the WD read-back has a hidden offset)."),
             ("code", r"""
-sem.set_aperture(1); sem.set_condenser(14.0)
+sem.set_aperture(0); sem.set_condenser(sem.col.branch(15.0)[1])   # 20 um aperture, strongest condenser of the branch
 sem.set_scan(store=1, mag=300_000, scan_rate=8)
 def sharpness(im):
     # specimen power at low-mid spatial frequencies over the white shot-noise floor at the highest ones
@@ -364,7 +365,7 @@ print(score_s1(sem, shot, "S1-a"))
 plt.figure(figsize=(7, 5.2)); plt.imshow(shot["image"], cmap="gray"); plt.title("S1-a candidate"); plt.axis("off"); plt.show()
 """),
             ("md", """
-This simple baseline gets close (about 2.2 nm against the 2 nm target, with a 0.3 µm focus grid and a coarse
+This simple baseline gets close (about 2.7 nm against the 2 nm target, with a 0.3 µm focus grid and a coarse
 stigmator grid): finer focus and stigmator searches, a better choice of condenser and aperture, and less instrument
 time are what your tool has to add.
 

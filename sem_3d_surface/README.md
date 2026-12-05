@@ -36,9 +36,18 @@ git clone https://github.com/christophys/MLM3_Challenges && cd MLM3_Challenges
 pip install -r requirements.txt
 ```
 
-The harness needs **emtwin** (see the top-level README: installed, `EMTWIN_PATH`, or a folder `emtwin_koch` next to
-this repository). Part B of the notebook uses the SEM twin in **EDMORE** (SEM card → Open twin; SmartSEM EM API on
-port 8300), or `python -m sem_twin` in EDMORE's `vendor/sem-twin` folder.
+Everything runs on **EDMORE** (https://github.com/ben-mengz/EDMORE), the Microscopy Hackathon 3 desktop app:
+the harnesses import its emtwin (`vendor/emtwin`), its TEM twin with the hidden column (`vendor/talos-twin`) and
+its SEM twin with the emtwin column (`vendor/sem-twin`). Until the emtwin pull request (#3) is merged into EDMORE's
+main branch, use the branch `challenge-column-reverse-engineering`:
+
+```sh
+git clone -b challenge-column-reverse-engineering https://github.com/ben-mengz/EDMORE
+export EDMORE=$PWD/EDMORE                 # or keep EDMORE next to this repository
+```
+
+Part B of the notebook uses the SEM twin in EDMORE (SEM card → Open twin; SmartSEM EM API on port 8300), or
+`python -m sem_twin` in EDMORE's `vendor/sem-twin` folder.
 
 ## The harness: free lens control and SmartSEM-like controls (what your solution may call)
 
@@ -52,7 +61,7 @@ sem = GeminiSEM(task="S2", seed=3)         # practice seeds < 1000; the evaluati
 | `set_eht(kv)` | 0.02-30 kV | acceleration voltage; 3.7 s |
 | `set_aperture(index)` | 0-6 | aperture strip (`DP_APERTURE`): 20, 7, 10, 15, 30, 60, 120 µm |
 | `set_high_current(on)` | bool | high-current mode: current × 4, larger source image |
-| `set_condenser(excitation)` | 0-30 | **free lens control.** Condenser excitation (1 = emtwin design). Sets current, convergence angle and source demagnification together; excited strongly (about 8-20) it gives small low-current probes; near a crossover at the aperture the beam is cut by the objective bore |
+| `set_condenser(excitation)` | 0.3-30 | **free lens control** (the SEM twin's `AP_TWIN_CONDENSER`; 1.0 = 20 mT at 30 kV). Sets current, convergence angle and source demagnification together. On the operating branch (`sem.col.branch(kv)`, about 5-14) a stronger condenser gives a smaller current and probe; below it the condenser forms a crossover near the aperture and the objective bore cuts the beam |
 | `set_objective(excitation)` | relative | **free lens control.** Objective excitation (1 = focus at WD 5 mm for this beam; about −11 mm of focus per unit) |
 | `set_wd(wd_mm)` / `get_wd()` | mm | focus on a working distance, as SmartSEM `AP_WD` does (the read-back has a small hidden offset: focus from images) |
 | `set_stigmator(x_pct, y_pct)` | −100…100 | stigmators (`AP_STIG_X/_Y`) |
@@ -69,18 +78,19 @@ of the score. Every frame also adds to the electron dose on the specimen.
 
 ## The microscope model
 
-The probe-forming column is emtwin's ZEISS GeminiSEM 500 (Schottky source, condenser, aperture strip, beam booster
-at +8 kV below 20 kV, Gemini objective; `mlm3/data/geminisem500_sem.yaml`): for every high tension, condenser
-excitation and aperture, emtwin's ray tracing gives the convergence angle, the source demagnification, Cs and Cc of
-the probe and how the focus moves with the objective. Its parameters are estimates, so the harness rescales them to
-the SmartSEM calibration of a real GeminiSEM 500 (EDMORE `vendor/sem-twin/instruments/geminisem_500_calibration.yaml`,
-measured on 3 Dec 2026):
+The probe-forming column is the SEM twin's own: EDMORE's emtwin ray tracing of the ZEISS GeminiSEM 500 (Schottky
+source, condenser, aperture strip, beam booster at +8 kV below 20 kV retarding in the gap below the pole piece, Gemini
+objective; EDMORE `vendor/sem-twin/instruments/geminisem_500_column.yaml`, `sem_twin/emtwin_column.py`). For every
+high tension, condenser excitation, aperture and WD it gives the convergence angle, the source demagnification and the
+probe's Cs and Cc. The harness's probes are those of the SEM twin (`sem.TwinColumn({...})` over the SmartSEM API).
+emtwin's numbers are scaled to the real GeminiSEM 500 (EDMORE
+`vendor/sem-twin/instruments/geminisem_500_calibration.yaml`, measured on 3 Dec 2026):
 
 | Calibrated | Value | From |
 |---|---|---|
-| convergence semi-angle, 20 µm aperture, 20 kV, WD 5 mm | 7.46 mrad (emtwin angles × 3.00) | through-focus blur growth |
-| probe current at the reference setting | 3.70 nA (1 kV) … 10.6 nA (20 kV) … 11.4 nA (30 kV) | `AP_IPROBE` table |
-| source image at the reference | about 6 nm (measured probe FWHM ≤ 5.75 nm) | reduced brightness 1e8 A/m²/sr/V + Lagrange invariant |
+| convergence semi-angle, 20 µm aperture, 20 kV, WD 5 mm, reference condenser | 7.46 mrad (emtwin angles × 0.80) | through-focus blur growth |
+| source image | scaled so that the best probe at 15 kV is 0.6 nm (data sheet) | resolution specification |
+| probe current scale | SmartSEM `AP_IPROBE` at the reference setting: 3.70 nA (1 kV) … 10.6 nA (20 kV) | `AP_IPROBE` table, detector calibration |
 | Cs, Cc at WD 5 mm, 15 kV | 1.3 mm, 1.6 mm (profile values; emtwin gives the dependence on kV, condenser, WD) | instrument profile |
 | field width | 1003.4 mm / magnification | `AP_WIDTH × AP_MAG` over 24 magnifications |
 | pixel dwell, line overhead | 62 ns … 1.64 ms over scan rates 0-15 | frame times |
@@ -91,9 +101,9 @@ measured on 3 Dec 2026):
 | stigmator | line-focus separation 0.54 / 0.79 µm per %; residual astigmatism at start 0.33 / 0.85 µm | through-focus series |
 | drift | random 8.2 nm/s^½, steady −0.19 / −0.23 nm/s | 18 frames over 170 s |
 
-The best probes the model reaches (d50, diameter with half the current): about 1.1 nm at 15 kV (7 µm aperture,
-condenser near 14, 0.1 nA), 1.9 nm at 5 kV, 6 nm at the 10 nA reference setting. Below 2 kV emtwin's booster field
-makes the probe worse than the data sheet (8 nm at 1 kV against 1.1 nm specified); treat low-kV numbers as estimates.
+The best probes the model reaches (d50, diameter with half the current): 0.47 nm at 30 kV, 0.57 nm at 15 kV,
+0.8 nm at 5 kV, 1.2 nm at 2 kV, 1.4 nm at 1 kV (data sheet 1.1 nm). On the condenser's operating branch (about 5-14,
+`sem.col.branch(kv)`) a stronger condenser gives a smaller current and a smaller probe.
 
 Probe intensity: wave optics (aperture, defocus, Cs, two-fold astigmatism) with the chromatic defocus spread (0.6 eV)
 and the Gaussian source image; geometric optics when the probe is far out of focus. Images: the probe convolved with

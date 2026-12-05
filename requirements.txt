@@ -8,7 +8,9 @@ matplotlib>=3.8
 pillow>=10
 jupyter
 pytest
-# emtwin is not on PyPI: install it, or set EMTWIN_PATH (see README.md)
+# EDMORE (with emtwin in vendor/emtwin): clone it next to this repository or set EDMORE (see README.md)
+scikit-image
+playwright            # challenge 3.12 (python -m playwright install chromium)
 #
 # Part B of the notebooks only (the twins in EDMORE, https://github.com/ben-mengz/EDMORE):
 #   TEM twin: the AutoScript client wheels shipped with EDMORE, and playwright (playwright install chromium) for headless mode

@@ -18,6 +18,10 @@ TEM and a ZEISS **GeminiSEM 500**. Each challenge folder has:
 | [titan_column_L3](titan_column_L3/) | ditto | **Level 3:** the whole column, including C1, C2, the C2 aperture, the gun deflector and lens hysteresis (52 parameters); some of these are not identifiable, and saying so is part of the answer |
 | [sem_resolution_dose](sem_resolution_dose/) | GeminiSEM 500 | Acquire one image at a target resolution automatically. The tool chooses aperture and condenser (probe current against probe size), focuses and stigmates from images, samples at Nyquist and uses just enough dose |
 | [sem_3d_surface](sem_3d_surface/) | GeminiSEM 500 | Acquire an image that is **in focus everywhere** on a 3-D surface and keep the focus information as a **height map**. Optionally use the 4-segment backscatter detector after calibrating its hidden segment gains |
+| [tem_hrtem_surrogate](tem_hrtem_surrogate/) (2.5) | TEM twin, 16 multiscale specimens | **Fast physics-aware TEM sample simulation.** Predict the twin's atomic-level image at 660 000× (multislice, 7-45 s) from its fast meso-level image at 530 000×. Scored by the FRC resolution gain over upsampling, on all 16 specimens |
+| [tem_zone_axis](tem_zone_axis/) (3.11) | TEM twin, 9 particle / crystal specimens | **Autonomous nanoparticle search and zone-axis alignment** with vendor AutoScript calls only: find a particle, find the eucentric height, tilt to the nearest zone axis in small steps (goniometer backlash), record HRTEM images |
+| [gui_agent](gui_agent/) (3.12) | TEM twin GUIs (300 and 200 kV) and SEM twin GUI in random vendor-like UI layouts; level 2 with floating panels | **Universal agent for GUI instrument control** from screenshots, mouse and keyboard: gun valve, acquire, find a feature, magnification ×2/3/5, beam diameter, focus loop, store with HT and position, carry out a short API-call sequence in the GUI, on windows larger than the screen at varying positions |
+| [skill_factory](skill_factory/) (3.13) | TEM twin | **AI skill factory.** An LLM develops LLM-free skills (autofocus, eucentric height, aperture centring, particle search by size and shape, raster-stitch-count) that are scored on unseen seeds |
 
 ## The software behind them
 
@@ -37,20 +41,28 @@ therefore runs on the twin and, later, on the instrument.
   - It has InLens, SE2, ESB/AsB and STEM detectors, autofocus and autostigmation.
   - Its calibration comes from a physical GeminiSEM 500 (3 Dec 2026): field width, probe currents, scan timing,
     stage and detector gain.
-- **emtwin** is the Koch group's Runge-Kutta ray tracer for electron-optical columns. It computes the images of the
-  Titan challenges and the probe of the SEM challenges.
+- **emtwin** is the Koch group's Runge-Kutta ray tracer for electron-optical columns, now part of EDMORE
+  (`vendor/emtwin`, Apache-2.0). It computes the images of the Titan challenges, the probe of the SEM twin and the
+  TEM full simulation.
+- **Multiscale specimens** (TEM twin): 16 complete 3 mm specimens, from particles on holey carbon to a Si wedge with
+  dislocations and a steel with P segregation. They are imaged at any magnification, with atoms (multislice) once
+  the pixel is small enough. Both twin pages offer selectable UI layouts (TEM: `jeol`, `hitachi`, `zeiss`,
+  `tfs`; SEM: `zeiss`, `tescan`: vendor-like looks; `random`: their panels mixed; `float=1`: floating control
+  panels; pull-down in the page, `?skin=` or `--skin`). The TEM twin also has goniometer backlash and free lens
+  control (`twin.column`).
 
 What the challenges use from each:
 
 - **Titan challenges:** a **column oracle** (`mlm3/column_oracle`). It hides the true lens and deflector geometry,
   accepts free lens and deflector commands, and returns only camera images. These come from emtwin ray tracing
-  through the hidden column, about 1 s per new setting. The same kit is in EDMORE as `challenges/column-reverse-engineering`; see
-  [EDMORE_patch](EDMORE_patch/).
-- **SEM challenges:** a **GeminiSEM harness** (`mlm3/sem`) built on emtwin's model of the Gemini column:
-  - The column: condenser, aperture strip, electrostatic booster and the combined magnetic/electrostatic objective.
-  - Its parameters are fitted to the calibration in EDMORE's SEM twin: the aperture angle at 20 kV and WD 5 mm, the
-    probe-current table against high tension, the probe size, and the objective's Cs and Cc. It gives probe sizes of
-    about 1.1 nm at 15 kV and 1.9 nm at 5 kV.
+  through the hidden column, about 1 s per new setting. It is EDMORE's TEM twin free lens control
+  (`tem_twin3.column_oracle`, also over AutoScript as `twin.column`); see [EDMORE_patch](EDMORE_patch/).
+- **SEM challenges:** a **GeminiSEM harness** (`mlm3/sem`) built on the SEM twin's own emtwin column
+  (`sem_twin.emtwin_column`):
+  - The column: condenser, aperture strip, electrostatic booster retarding in the gap below the pole piece, and the
+    combined magnetic/electrostatic objective.
+  - It is scaled to the real instrument: the measured angle at 20 kV and WD 5 mm, the 0.6 nm data-sheet resolution
+    at 15 kV, and the `AP_IPROBE` current scale. Best probes: 0.57 nm at 15 kV, 0.8 nm at 5 kV and 1.4 nm at 1 kV.
   - On top of the column: wave-optical probes with chromatic and source broadening; procedural specimens with real
     3-D height; SmartSEM scan rates, stores and dose; hidden focus offset, astigmatism, drift and aBSD segment gains.
   - Instrument time is counted as on the real microscope.
@@ -66,26 +78,37 @@ Every notebook has two parts:
 ```sh
 git clone https://github.com/christophys/MLM3_Challenges && cd MLM3_Challenges
 pip install -r requirements.txt
-export EMTWIN_PATH=/path/to/tem-alignment-twin/emtwin_koch      # the folder that contains the emtwin package
-python -m pytest tests -q                                       # about 40 s
+git clone -b challenge-column-reverse-engineering https://github.com/ben-mengz/EDMORE ../EDMORE
+export EDMORE=$PWD/../EDMORE                                   # or keep EDMORE next to this repository
+python -m pytest tests -q                                       # about 50 s
 ```
 
-emtwin is found as an installed package, through `EMTWIN_PATH`, or in a folder `emtwin_koch` or `emtwin` next to
-this repository. For Part B of the notebooks:
+The harnesses import EDMORE's code (`mlm3/edmore.py` finds it):
+
+- emtwin (`vendor/emtwin`);
+- the TEM twin with the hidden column and the multiscale specimens (`vendor/talos-twin/tem_twin3`);
+- the SEM twin with the emtwin column (`vendor/sem-twin/sem_twin`).
+
+Until EDMORE pull request #3 (emtwin in EDMORE) is merged into main, use the branch
+`challenge-column-reverse-engineering`. For the twins themselves:
 
 - Start EDMORE and open the twins: the TEM twin listens on port 7524, the SEM twin on 8300.
 - Without the app: run `python -m tem_twin3 --headless` in `vendor/talos-twin`, or `python -m sem_twin` in
-  `vendor/sem-twin`.
-- Set `EDMORE=/path/to/EDMORE` so the notebooks find the SEM twin's client.
+  `vendor/sem-twin`. With 8 GB of memory set `TEM_TWIN_WAVE_CACHE=1`.
 
 ## Layout
 
 ```
-mlm3/column_oracle/   hidden Titan column: oracle, HTTP server and client, scoring, identifiability analysis
-mlm3/sem/             GeminiSEM harness: emtwin column model, specimens, microscope, scoring
-mlm3/data/            Titan 300 column (= EDMORE's TEM twin) and GeminiSEM 500 column (emtwin YAML)
+mlm3/edmore.py        finds EDMORE and puts its emtwin, TEM twin and SEM twin on the path
+mlm3/column_oracle/   hidden Titan column (EDMORE tem_twin3.column_oracle, re-exported)
+mlm3/sem/             GeminiSEM harness on EDMORE's emtwin column: specimens, microscope, scoring
+mlm3/hrtem.py         challenge 2.5: data generator and test routine
+mlm3/zone_axis.py     challenge 3.11: preparation, ground truth and test routine
+mlm3/gui_agent.py     challenge 3.12: virtual screen, GUI bench, checks and test routine
+mlm3/skills.py        challenge 3.13: skill tasks, checks and test routine
 titan_column_L*/      Titan challenges: README, example notebook
 sem_*/                GeminiSEM challenges: README, example notebook
+tem_hrtem_surrogate/, tem_zone_axis/, gui_agent/, skill_factory/   challenges 2.5, 3.11, 3.12, 3.13
 EDMORE_patch/         the challenge 2.4 kit as a patch for EDMORE (also ben-mengz/EDMORE#2)
 tools/                generators of the READMEs and notebooks
 tests/                pytest
@@ -93,5 +116,5 @@ tests/                pytest
 
 ## Licence
 
-This repository is BSD-3-Clause (see [LICENSE](LICENSE)). emtwin, which the harnesses import, is GPL-3.0. If you
-redistribute the harnesses together with emtwin, the GPL-3.0 terms apply to the combination.
+This repository is BSD-3-Clause (see [LICENSE](LICENSE)). EDMORE, including its copy of emtwin, is Apache-2.0
+(see EDMORE's `vendor/emtwin/NOTICE`).

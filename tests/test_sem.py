@@ -1,4 +1,4 @@
-"""Tests of the GeminiSEM harness (need emtwin: installed, or EMTWIN_PATH).
+"""Tests of the GeminiSEM harness (need EDMORE: $EDMORE or next to this repository).
 
     python -m pytest tests -q
 """
@@ -21,16 +21,21 @@ from mlm3.sem.score import score_s1  # noqa: E402
 
 def test_calibration_reference_point():
     """20 kV, 20 um aperture, WD 5 mm: alpha and probe current as measured on the GeminiSEM 500."""
-    p = GeminiColumn().probe(20.0, 1.0, 0, False, 5.0)
+    col = GeminiColumn()
+    p = col.probe(20.0, col.col.cond_ref, 0, False, 5.0)              # the reference condenser of the calibration
     assert abs(p["alpha"] - 7.456e-3) / 7.456e-3 < 0.05
     assert abs(p["current_A"] - 10.57e-9) / 10.57e-9 < 0.05
 
 
-def test_smaller_aperture_less_current_and_finer_probe():
+def test_condenser_branch_current_and_best_probe():
+    """On the operating branch the current falls with the condenser; the best probe at 15 kV is about 0.6 nm."""
     col = GeminiColumn()
-    big, small = col.probe(15.0, 1.0, 0, False, 5.0), col.probe(15.0, 12.0, 1, False, 5.0)   # aperture index: 0 = 20 um, 1 = 7 um
-    assert small["current_A"] < big["current_A"]
-    assert probe_diameters(small)["d50_m"] < probe_diameters(big)["d50_m"]
+    c1, c2 = col.branch(15.0)
+    ps = [col.probe(15.0, c, 0, False, 5.0) for c in np.geomspace(c1, c2, 6)]
+    I = [p["current_A"] for p in ps]
+    assert all(b < a for a, b in zip(I, I[1:]))
+    usable = [p for p in ps if p["alpha"] < 0.0299 and p["current_A"] < 2e-8]     # not clipped by the bore
+    assert 0.5e-9 < min(probe_diameters(p)["d50_m"] for p in usable) < 0.7e-9
 
 
 def test_acquire_and_score_s1():

@@ -7,9 +7,9 @@ and deflectors one by one, record camera images of a calibration specimen, and f
 are and how strong they are. Say which of these properties can be determined well, only coarsely, or not at all.
 
 **Hidden at this level:** L1 plus the objective lens, C3 and the mini-condenser (position, half-width, gain) and the upper and lower beam deflectors (position, gain, rotation): 33 parameters. Everything else is exactly the nominal design
-(`mlm3/data/titan_3217_tem.yaml`, the column of the TEM twin in EDMORE).
+(EDMORE `vendor/talos-twin/nexus/titan_3217_tem.yaml`, the column of the TEM twin).
 
-**How far you can get:** 31 well, 2 coarse (the positions of the two beam deflectors) with the default design of 69 settings (`mlm3/column_oracle/reference/identifiability_L2.json`). Better experiments
+**How far you can get:** 31 well, 2 coarse (the positions of the two beam deflectors) with the default design of 69 settings (EDMORE `challenges/column-reverse-engineering/reference/identifiability_L2.json`). Better experiments
 can beat this; real image analysis will do worse.
 
 **Example notebook:** [example.ipynb](example.ipynb) drives the column with the free lens controls to a chosen
@@ -27,10 +27,15 @@ git clone https://github.com/christophys/MLM3_Challenges && cd MLM3_Challenges
 pip install -r requirements.txt
 ```
 
-The column oracle and the GeminiSEM harness need **emtwin**, the Koch group's Runge-Kutta ray tracer (also the
-engine behind the TEM twin's full simulation). It is found as an installed package, through the environment variable
-`EMTWIN_PATH` (the folder that contains the `emtwin` package, e.g. `.../tem-alignment-twin/emtwin_koch`), or in a
-folder `emtwin_koch` or `emtwin` next to this repository. Ask the organisers for access if you do not have it.
+Everything runs on **EDMORE** (https://github.com/ben-mengz/EDMORE), the Microscopy Hackathon 3 desktop app:
+the harnesses import its emtwin (`vendor/emtwin`), its TEM twin with the hidden column (`vendor/talos-twin`) and
+its SEM twin with the emtwin column (`vendor/sem-twin`). Until the emtwin pull request (#3) is merged into EDMORE's
+main branch, use the branch `challenge-column-reverse-engineering`:
+
+```sh
+git clone -b challenge-column-reverse-engineering https://github.com/ben-mengz/EDMORE
+export EDMORE=$PWD/EDMORE                 # or keep EDMORE next to this repository
+```
 
 The TEM twin itself (Part B of the notebook) runs inside **EDMORE**, the Microscopy Hackathon 3 desktop app:
 start the app, open the TEM twin (Overview → TEM card → Open twin) and it listens for AutoScript on port 7524. Without
