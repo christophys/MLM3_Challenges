@@ -89,10 +89,65 @@ HRTEM_README = """# Challenge 2.5: Fast physics-aware TEM sample simulation
 ML in Microscopy Hackathon 3 (HU Berlin site) · Christoph Koch, Manish Kumar, Meng Zhao
 
 **Motivation.** A digital twin is only useful for developing agentic workflows at high resolution if its
-high-resolution images arrive quickly. EDMORE's TEM twin computes atoms only when the pixel is small enough. It then
-runs multislice through every particle and crystal, which takes 7-45 s and several GB of memory per frame. Below that
-it draws the specimen from fast mesoscale models in 1-5 s. A model that turns the fast image into the atomic one, even
-if it is not perfect, makes the twin realistic and fast at every magnification.
+high-resolution images arrive quickly. EDMORE's TEM twin computes atoms only when the pixel is small enough
+(0.12 nm or less). It then builds the atoms of every particle, crystal and film in the field, computes their
+projected potentials slice by slice and runs multislice through them, which takes 5-60 s and 4-6 GB of memory per
+1024 × 1024 frame. At lower magnification it draws the specimen from fast mesoscale models in about a second.
+
+**How the twin's specimens are defined.** The specimens are procedural: a specification (`spec`) with a seed
+describes populations of particles (material, shape, size distribution, density, orientation, clustering) on a
+support film, or crystal domains, polycrystals and amorphous films. From it the twin knows every object in a field:
+`specimen.truth(x0, y0, x1, y1)` lists each particle with its material, shape, size, position, 3-D orientation
+(matrix and Bunge Euler angles) and the crystal direction along the beam, and also grains and defects.
+
+## Main task: atomic-resolution images from the specimen description
+
+Write a generator that turns the description of a field into the twin's atomic-resolution image, fast, without
+multislice at run time:
+
+```python
+def generate(description: dict) -> np.ndarray:
+    \"\"\"description: the field (see below); returns the 1024 x 1024 atomic-resolution image (vacuum = 1).\"\"\"
+```
+
+* **The field:** 1024 × 1024 px at the twin's 660 000× (pixel 0.0874 nm, field 89.5 nm), 300 kV, Cs 1.2 mm,
+  defocus Scherzer ± 20 nm, on all 17 example specimens of the twin, at random positions and with random specimen
+  seeds (other realisations of the same specimen type).
+* **The description** (`mlm3.hrtem_desc.describe(...)`): `sample` and its `spec` (with the seed); `frame` (centre,
+  pixel, size); `optics` (kV, Cs, Cc, dE, convergence, defocus); `objects`: every particle, grain and defect in the
+  frame and a 10 nm margin, with material, shape, size, position, orientation and beam direction; `maps`: class,
+  object id and projected thickness on a 256 × 256 grid; `meso_image`: the twin's fast mesoscale image of the same
+  field (about 1 s). A generator may use any of these.
+* **Patches welcome, seams not.** A generator may work in patches or per object, at any size, and assemble the
+  frame. The joins must not show: the score penalises steps of the error across rows and columns
+  (`seam_statistic`).
+* **Score** (`python -m mlm3.hrtem_desc your_solution.py`):
+  * on particles and crystals: the Fourier ring correlation (FRC) with the multislice image in 128-px windows on
+    the objects, as the gain in resolution over the mesoscale image, as a fraction of what is possible up to the
+    Nyquist frequency;
+  * on amorphous films (random textures that no generator can reproduce atom by atom): the similarity of the
+    radial power spectrum in 128-px tiles, again as the gain over the mesoscale image;
+  * multiplied by the seam factor `1 / (1 + max(0, S − 3) / 3)` of the seam statistic S;
+  * the mean over the 17 specimens; every specimen counts with the same weight. The time and the peak memory of
+    `generate` are reported next to the twin's multislice time.
+
+  Check of the score: the mesoscale image scores 0; the multislice image with noise 0.93; the multislice image
+  with a step in every 256-px patch (seam statistic 98) 0.02.
+* **Training data:** [hpc/](hpc/) generates it on a cluster (SLURM array, 1-5 GB per task, about 60 CPU hours): all 17 specimen
+  types, 20 realisations each, 10 fields each (3400 frames), each frame one HDF5 file with the multislice image,
+  the mesoscale image, the maps and the description (`hpc/read_frame.py`). The twin's multislice runs in 256-px
+  patches, which join without seams (correlation 0.999 with a full-frame render), so the multislice needs 1-2.5 GB instead of
+  4-6 GB. A pre-computed set will be on NOMAD (below).
+* **Files:** [baseline_desc_solution.py](baseline_desc_solution.py) returns the mesoscale image (score 0);
+  `mlm3/hrtem_desc.py` has `describe`, `render_truth` (patch-wise multislice), `score_frame`, `test_set` and the
+  test routine.
+
+```sh
+python -m mlm3.hrtem_desc tem_hrtem_surrogate/baseline_desc_solution.py --samples Au_on_holey_carbon   # practice
+python -m mlm3.hrtem_desc my_solution.py --seed 2026 --frames 2 --out result.json                     # all 17
+```
+
+## Second track: from the 530 000× image to the 660 000× image
 
 **Task.** Write a function that computes a resolution-enhanced image from an image taken one magnification step
 below the one where the twin starts to compute atoms.
@@ -186,6 +241,36 @@ notebook falls back to option B by itself.
 Both are an object called `twin` with the same call, `twin.make_pair(sample, x_nm, y_nm, dose, seed)`, so every
 cell below runs unchanged on either."""),
     ("code", SETUP),
+    ("md", """## Main task: the atomic image from the specimen description
+
+The description of a field lists every object in it (material, shape, size, position, 3-D orientation), coarse
+maps and the optics; it also carries the twin's fast mesoscale image. The target is the twin's multislice image,
+computed here in 256-px patches (seamless, 1-2.5 GB instead of 4-6 GB for the full frame)."""),
+    ("code", r"""
+from mlm3 import hrtem_desc as hd
+rng = np.random.default_rng(1)
+sample = "MgO_cubes_on_lacey"
+x, y = hd.find_position(sample, rng)
+desc = hd.describe(sample, x, y)
+print("%d objects in the frame; mesoscale image %.1f s" % (len(desc["objects"]["particles"]), desc["meso_seconds"]))
+truth = hd.render_truth(desc)                          # patch-wise multislice: the training target
+print("multislice %.0f s" % desc["truth_seconds"])
+fig, ax = plt.subplots(1, 3, figsize=(15, 5))
+for a, im, t in zip(ax, (desc["meso_image"], desc["maps"]["thickness_nm"], truth),
+                    ("mesoscale image (input, ~1 s)", "projected thickness (nm)", "multislice (target)")):
+    lo, hi = np.percentile(im, [1, 99]); a.imshow(im, cmap="gray" if a is not ax[1] else "magma", vmin=lo, vmax=hi)
+    a.set_title(t); a.axis("off")
+plt.show()
+"""),
+    ("code", r"""
+r = hd.score_frame(desc["meso_image"], truth, desc)     # the baseline: the mesoscale image scores 0
+print({k: (round(v, 3) if isinstance(v, float) else v) for k, v in r.items()})
+"""),
+    ("md", """A solution is a file with `generate(description)`; score it with
+`python -m mlm3.hrtem_desc my_solution.py`. Training data for all 17 specimens: `hpc/` (cluster) or
+`hd.describe` + `hd.render_truth` here.
+
+## Second track: from the 530 000× image to the 660 000× image"""),
     ("code", r"""
 from mlm3 import hrtem
 BACKEND = "edmore"                                    # option A: the TEM twin in EDMORE; option B: "harness"
