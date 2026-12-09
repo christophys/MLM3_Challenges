@@ -45,6 +45,7 @@ SEMCAL = dict(
     detected_per_incident={"InLens": 0.00264003, "SE2": 0.0018, "aBSD": 0.06},   # InLens measured; SE2, aBSD estimates
     dwd_dz=-1.09941, z_top_mm=47.3248, stage_xy_mm=(0.0, 130.0), stage_z_mm=(0.0, 41.9175),
     stage_speed_mm_s=7.9308, stage_move_fixed_s=0.970022, kv_change_s=3.736,
+    stage_t_deg=(-4.0, 70.0), stage_speed_deg_s=6.0,              # GeminiSEM 500 stage tilt range and speed
     stig_um_per_pct=[[-0.541286, -0.762602], [0.787477, -0.490807]], stig_residual_um=[0.327712, 0.85056],
     drift_random_nm_s=8.23478, drift_steady_nm_s=[-0.192449, -0.225809],
 )
@@ -71,13 +72,22 @@ class GeminiSEM:
         self._drift_on = drift
         self._drift_v = np.array(SEMCAL["drift_steady_nm_s"]) + r.normal(0, 0.3, 2)
         self._specimen_origin = (65.0 + r.uniform(-1, 1), 65.0 + r.uniform(-1, 1))   # stage mm of specimen (0, 0)
+        self.roi_um = None                                         # S3: region of interest (specimen um), from the task
+        if str(task).startswith("S3-"):
+            from .score import S3_TASKS
+            T = S3_TASKS[task]
+            self.specimen = Specimen(specimen or T["specimen"], seed)
+            a = r.uniform(0, 2 * np.pi); d = 1000.0 * math.sqrt(r.uniform(0.04, 1.0))     # 0.2-1 mm from the centre
+            self.roi_um = (d * math.cos(a), d * math.sin(a))
         # state
         self.eht_kv, self.aperture, self.high_current = 15.0, CAL["reference_aperture"], False
         self.cond = float(self.col.col.cond_ref)                 # the reference condenser of the calibration
         self.obj = 1.0                                               # objective excitation (1: focus at WD 5 mm)
         self.stig = np.zeros(2)
-        self.stage = dict(x_mm=self._specimen_origin[0], y_mm=self._specimen_origin[1],
-                          z_mm=SEMCAL["z_top_mm"] - 5.0 / -SEMCAL["dwd_dz"])
+        o = (self._specimen_origin[0] + (self.roi_um[0] * 1e-3 if self.roi_um else 0.0),
+             self._specimen_origin[1] + (self.roi_um[1] * 1e-3 if self.roi_um else 0.0))
+        self.stage = dict(x_mm=o[0], y_mm=o[1],
+                          z_mm=SEMCAL["z_top_mm"] - 5.0 / -SEMCAL["dwd_dz"], t_deg=0.0, r_deg=0.0)
         self.store, self.mag, self.scan_rate, self.line_avg = 0, 20000.0, 5, 1
         self.detector = "InLens"
         self.clock_s, self.dose_e = 0.0, 0.0
@@ -139,15 +149,23 @@ class GeminiSEM:
         self._tick(0.05, "stig %.2f %.2f" % tuple(self.stig))
         return list(self.stig)
 
-    def move_stage(self, x_mm=None, y_mm=None, z_mm=None):
-        """Stage position (mm). Time: 0.97 s + distance / 7.93 mm/s (measured). WD of the stage plane follows z."""
+    def move_stage(self, x_mm=None, y_mm=None, z_mm=None, t_deg=None, r_deg=None):
+        """Stage position (mm) and, on the 3-D challenge, tilt (deg, -4 ... 70, about the stage x axis) and rotation
+        (deg, about the stub normal). Tilt and rotation pivot about the centre of the stub surface (the specimen
+        origin): away from it the field moves and its WD changes when the stage tilts or rotates. Time: 0.97 s +
+        distance / 7.93 mm/s (measured) + angle / 6 deg/s. WD of the stage plane follows z."""
         new = dict(self.stage)
         if x_mm is not None: new["x_mm"] = float(np.clip(x_mm, *SEMCAL["stage_xy_mm"]))
         if y_mm is not None: new["y_mm"] = float(np.clip(y_mm, *SEMCAL["stage_xy_mm"]))
         if z_mm is not None: new["z_mm"] = float(np.clip(z_mm, *SEMCAL["stage_z_mm"]))
-        d = max(abs(new[k] - self.stage[k]) for k in new)
+        if t_deg is not None: new["t_deg"] = float(np.clip(t_deg, *SEMCAL["stage_t_deg"]))
+        if r_deg is not None: new["r_deg"] = float(r_deg) % 360.0
+        d = max(abs(new[k] - self.stage.get(k, 0.0)) for k in ("x_mm", "y_mm", "z_mm"))
+        da = max(abs(new["t_deg"] - self.stage["t_deg"]),
+                 abs(((new["r_deg"] - self.stage["r_deg"] + 180.0) % 360.0) - 180.0))
         self.stage = new
-        self._tick(SEMCAL["stage_move_fixed_s"] + d / SEMCAL["stage_speed_mm_s"], "stage %s" % new)
+        self._tick(SEMCAL["stage_move_fixed_s"] + d / SEMCAL["stage_speed_mm_s"] + da / SEMCAL["stage_speed_deg_s"],
+                   "stage %s" % new)
         return dict(self.stage)
 
     def set_scan(self, store: int = None, mag: float = None, scan_rate: int = None, line_avg: int = None):
@@ -222,6 +240,9 @@ class GeminiSEM:
         # render grid: fine enough for the probe, never coarser than a pixel
         f = min(px_um, max(d0 / 2.5, px_um / 6))
         s = max(1, int(round(px_um / f)))
+        from .specimen import STUBS_3D
+        if self.specimen.kind in STUBS_3D or self.stage["t_deg"] or self.stage["r_deg"]:
+            s = min(s, 2)                                   # beam cast through a 3-D scene: at most 2 x 2 rays per pixel
         while max(W, H) * s > MAX_FINE and s > 1:
             s -= 1
         f = px_um / s
@@ -241,7 +262,7 @@ class GeminiSEM:
         nxf, nyf = W * s + 2 * mpx, H * s + 2 * mpx
         self.specimen.kv = self.eht_kv
         self.specimen.detail_nm = px_um * 1e3
-        maps = self.specimen.render(xc, yc, f, nxf, nyf)
+        maps = self.specimen.render(xc, yc, f, nxf, nyf, self.stage["t_deg"], self.stage["r_deg"])
         # defocus of every grid point (m): focus WD minus surface WD
         wd_surf_mm = self.stage_wd_mm() - maps["h"] * 1e-3
         dfoc = (self.wd_focus_mm() - wd_surf_mm) * 1e-3
@@ -256,12 +277,18 @@ class GeminiSEM:
         nb = int(min(16, max(1, math.ceil((hi - lo) / dof))))
         edges = np.linspace(lo, hi + 1e-12, nb + 1)
         which = np.clip(np.searchsorted(edges, dpix, side="right") - 1, 0, nb - 1)
-        if self.detector == "aBSD":
+        if self.detector == "aBSD" and "bsd" in maps:            # 3-D scene: segments with shading and shadows
+            names = ["bsd%d" % k for k in range(4)]
+            src = {n: maps["bsd"][k] for k, n in enumerate(names)}
+        elif self.detector == "aBSD":
             names = ["eta", "enx", "eny"]
             src = {"eta": maps["eta"], "enx": maps["eta"] * maps["nx"], "eny": maps["eta"] * maps["ny"]}
         else:
             names = ["se"]
-            src = {"se": maps["se"] if self.detector == "InLens" else maps["se"] * (1 + 0.6 * maps["nx"])}
+            if self.detector == "InLens":
+                src = {"se": maps["se"]}
+            else:
+                src = {"se": maps["se2"] if "se2" in maps else maps["se"] * (1 + 0.6 * maps["nx"])}
         out = {k: np.zeros((H, W)) for k in names}
         for b in range(nb):
             sel = which == b
@@ -281,7 +308,10 @@ class GeminiSEM:
             img, clean = {}, {}
             for k, (seg, az) in enumerate(zip(BSD_SEGMENTS, BSD_AZIMUTH_DEG)):
                 a = math.radians(az)
-                sig = out["eta"] + BSD_TOPO * (math.cos(a) * out["enx"] + math.sin(a) * out["eny"])
+                if "bsd0" in out:
+                    sig = out["bsd%d" % k]
+                else:
+                    sig = out["eta"] + BSD_TOPO * (math.cos(a) * out["enx"] + math.sin(a) * out["eny"])
                 mean = n_inc * eff * (self._bsd_gain[k] * np.clip(sig, 0, None) + self._bsd_offset[k])
                 clean[seg] = mean
                 img[seg] = rng.poisson(mean).astype(np.float32)
@@ -291,7 +321,12 @@ class GeminiSEM:
         self.dose_e += p["current_A"] * si["frame_time_s"] / E
         self._tick(si["frame_time_s"], "acquire %s %dx%d" % (self.detector, W, H))
         d_px = probe_diameters(p, float(np.median(dpix)), astig)["d50_m"] * 1e9
-        self._last = dict(clean=clean, height_um=map_coordinates(maps["h"], [rows, cols], order=1, mode="nearest"),
+        extra = {}
+        if "world_um" in maps:                                   # 3-D scene: specimen point seen by every pixel
+            extra["world_um"] = np.stack([map_coordinates(maps["world_um"][..., k], [rows, cols], order=1, mode="nearest")
+                                          for k in range(3)], -1)
+            extra["normal"] = np.stack([map_coordinates(maps[k], [rows, cols], order=1, mode="nearest") for k in ("nx", "ny", "nz")], -1)
+        self._last = dict(extra, clean=clean, height_um=map_coordinates(maps["h"], [rows, cols], order=1, mode="nearest"),
                           defocus_m=dpix, material=maps["material"][np.clip(np.round(rows).astype(int), 0, nyf - 1),
                                                                     np.clip(np.round(cols).astype(int), 0, nxf - 1)],
                           probe_d50_nm_in_focus=d0 * 1e3, probe_d50_nm_median=d_px, probe=p, scan=si, astig_m=astig)

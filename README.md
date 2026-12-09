@@ -17,7 +17,7 @@ TEM and a ZEISS **GeminiSEM 500**. Each challenge folder has:
 | [titan_column_L2](titan_column_L2/) | ditto | **Level 2:** adds the objective, C3, mini-condenser and beam deflectors (33 parameters) |
 | [titan_column_L3](titan_column_L3/) | ditto | **Level 3:** the whole column, including C1, C2, the C2 aperture, the gun deflector and lens hysteresis (52 parameters); some of these are not identifiable, and saying so is part of the answer |
 | [sem_resolution_dose](sem_resolution_dose/) | GeminiSEM 500 | Acquire one image at a target resolution automatically. The tool chooses aperture and condenser (probe current against probe size), focuses and stigmates from images, samples at Nyquist and uses just enough dose |
-| [sem_3d_surface](sem_3d_surface/) | GeminiSEM 500 | Acquire an image that is **in focus everywhere** on a 3-D surface and keep the focus information as a **height map**. Optionally use the 4-segment backscatter detector after calibrating its hidden segment gains |
+| [sem_3d_surface](sem_3d_surface/) | GeminiSEM 500 | S2: acquire an image that is **in focus everywhere** on a 3-D surface and keep the focus information as a **height map**. S3: reconstruct a **3-D model** (PLY/OBJ/STL) of fully 3-D specimens (spheres, cubes, a fracture surface, pollen-like particles) from **tilt series**, high tensions and the 4-segment backscatter detector |
 | [tem_hrtem_surrogate](tem_hrtem_surrogate/) (2.5) | TEM twin, 17 multiscale specimens | **Fast physics-aware TEM sample simulation.** Predict the twin's atomic-level image at 660 000× (multislice, 7-45 s) from its fast meso-level image at 530 000×. Scored by the FRC resolution gain over upsampling, on all 17 specimens |
 | [tem_zone_axis](tem_zone_axis/) (3.11) | TEM twin, all 8 particle specimens (demo: MgO cubes ≤ 20 nm) | **Autonomous nanoparticle search and zone-axis alignment** with vendor AutoScript calls only: find a particle, find the eucentric height, tilt to the nearest zone axis in small steps (goniometer backlash), record HRTEM images |
 | [gui_agent](gui_agent/) (3.12) | TEM twin GUIs (300 and 200 kV) and SEM twin GUI in random vendor-like UI layouts; level 2 with floating panels | **Universal agent for GUI instrument control** from screenshots, mouse and keyboard: gun valve, acquire, find a feature, magnification ×2/3/5, beam diameter, focus loop, store with HT and position, carry out a short API-call sequence in the GUI, on windows larger than the screen at varying positions |
@@ -89,7 +89,9 @@ The harnesses import EDMORE's code (`mlm3/edmore.py` finds it):
 - the TEM twin with the hidden column and the multiscale specimens (`vendor/talos-twin/tem_twin3`);
 - the SEM twin with the emtwin column (`vendor/sem-twin/sem_twin`).
 
-All of this is on EDMORE's main branch. For the twins themselves:
+All of this is on EDMORE's main branch (the hackathon release v0.4.1), except the fully 3-D SEM specimens of task S3
+(`sem_3d_surface`), which come with [EDMORE PR #8](https://github.com/ben-mengz/EDMORE/pull/8) (branch
+`sem-3d-specimens`) until it is merged. For the twins themselves:
 
 - Start EDMORE and open the twins: the TEM twin listens on port 7524, the SEM twin on 8300.
 - Without the app: run `python -m tem_twin3 --headless` in `vendor/talos-twin`, or `python -m sem_twin` in

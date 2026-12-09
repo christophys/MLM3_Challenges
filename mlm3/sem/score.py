@@ -12,12 +12,23 @@ S2  3-D surface: deliver, for the task's field, an image in which every pixel wa
     pixel. Pass per pixel if the probe d50 at the WD you report for that pixel is <= the target resolution.
     Score = in-focus fraction x 1 / (1 + height RMS error / 100 nm) x 1 / (1 + t / 600 s); with the aBSD a team
     may also use shape-from-shading for the height map (it must calibrate the segment gains first).
+
+S3  3-D model: reconstruct the specimen in the task's region of interest as a 3-D model (a triangle mesh or point
+    cloud: PLY, OBJ or STL, in um; x, y along the stage axes at zero tilt and rotation, relative to the region's
+    centre, which is the starting stage position; z up, from the stub surface). Stage tilt (-4 ... 70 deg) and
+    rotation pivot about the centre of the stub surface, the high tension changes the surface sensitivity, the
+    aBSD gives the slopes. Scored against the true surface as seen from tilts 0-60 deg and all rotations: after the
+    best overall translation (the absolute position is not scored), precision = fraction of the model within tau
+    of the true surface, recall = fraction of the true surface within tau of the model, F = 2 P R / (P + R).
+    Score = F x 1 / (1 + t / 1800 s).
 """
 from __future__ import annotations
 
 import math
 
 import numpy as np
+
+from pathlib import Path
 
 from .column import probe_diameters
 from .microscope import GeminiSEM
@@ -83,3 +94,98 @@ def score_s2(sem: GeminiSEM, height_um: np.ndarray, focus_wd_mm: np.ndarray, tas
     frac = float(np.mean(d_px <= T["target_nm"]))
     score = frac / (1 + rms_nm / 100.0) / (1 + sem.clock_s / 600.0)
     return dict(task=task, in_focus_fraction=frac, height_rms_nm=rms_nm, time_s=sem.clock_s, score=score)
+
+
+# ===================================================================================== S3: 3-D model
+S3_TASKS = {
+    # region of interest (um, square), tolerance tau (nm) of the F-score: about the size of the finest features
+    "S3-a": dict(specimen="spheres", roi_um=2.0, tau_nm=15.0),     # 190 nm silica spheres, 1-2 layers
+    "S3-b": dict(specimen="cubes", roi_um=25.0, tau_nm=150.0),     # MgO / Cu2O cubes, 1-8 um, piled
+    "S3-c": dict(specimen="fracture", roi_um=10.0, tau_nm=80.0),   # alumina fracture surface, 1-4 um grains
+    "S3-d": dict(specimen="pollen", roi_um=3.0, tau_nm=20.0),      # raspberry particles, 0.5-0.9 um, 50 nm bumps
+}
+_TRUTH_CACHE = Path.home() / ".cache" / "mlm3_s3_truth"
+
+
+def s3_truth(sem: GeminiSEM, task: str, allow=False):
+    """True surface of the task's region (points and normals, um, in the region's frame: x, y from its centre, z from
+    the stub surface), as seen from tilts 0, 30, 60 deg and 8 rotations. Practice seeds; cached on disk."""
+    if sem.seed >= 1000 and not allow:
+        raise PermissionError("practice seeds only")
+    T = S3_TASKS[task]
+    from .. import edmore
+    edmore.setup()
+    from sem_twin import scene3d
+    kind = sem.specimen.kind
+    f = _TRUTH_CACHE / ("%s_%s_%d.npz" % (task, kind, sem.seed))
+    if f.is_file():
+        d = np.load(f)
+        return d["p"], d["n"]
+    cx, cy = scene3d.STUBS3D[kind][0] * 1e6, scene3d.STUBS3D[kind][1] * 1e6
+    roi = sem.roi_um
+    centre = (cx + roi[0] * 1e3, cy + roi[1] * 1e3)
+    half = T["roi_um"] * 1e3 / 2
+    P, N = scene3d.truth_points(kind, sem.seed, centre, half, spacing_nm=T["tau_nm"] / 2)
+    p = np.column_stack([(P[:, 0] - centre[0]) * 1e-3, (P[:, 1] - centre[1]) * 1e-3, P[:, 2] * 1e-3])
+    _TRUTH_CACHE.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(f, p=p.astype(np.float32), n=N.astype(np.float32))
+    return p, N
+
+
+def score_s3(sem: GeminiSEM, model_path, task: str, allow=False, n_samples=200_000) -> dict:
+    """Score a 3-D model (PLY / OBJ / STL, um, region frame) of the task's region."""
+    from scipy.spatial import cKDTree
+    from .. import edmore
+    edmore.setup()
+    from sem_twin import scene3d
+    T = S3_TASKS[task]
+    gt, _ = s3_truth(sem, task, allow=allow)
+    V, F = scene3d.load_mesh(model_path)
+    rec = scene3d.sample_surface(np.asarray(V, float), F, n_samples)
+    tau = T["tau_nm"] * 1e-3
+    half = T["roi_um"] / 2
+    tree = cKDTree(gt)
+    # best overall translation (robust ICP): the absolute position is not scored
+    shift = np.array([0.0, 0.0, float(np.median(gt[:, 2]) - np.median(rec[:, 2]))])
+    for _ in range(25):
+        r = rec + shift
+        inb = (np.abs(r[:, 0]) <= half * 1.2) & (np.abs(r[:, 1]) <= half * 1.2)
+        if inb.sum() < 10:
+            break
+        d, i = tree.query(r[inb], distance_upper_bound=max(10 * tau, 0.05 * half))
+        ok = np.isfinite(d)
+        if ok.sum() < 10:
+            d, i = tree.query(r[inb]); ok = np.ones(len(d), bool)
+        step = np.median(gt[i[ok]] - r[inb][ok], axis=0)
+        shift = shift + step
+        if np.linalg.norm(step) < 0.05 * tau:
+            break
+    r = rec + shift
+    r = r[(np.abs(r[:, 0]) <= half) & (np.abs(r[:, 1]) <= half)]
+    if len(r) == 0:
+        return dict(task=task, f_score=0.0, precision=0.0, recall=0.0, time_s=sem.clock_s, score=0.0)
+    d_rg, _ = tree.query(r)
+    d_gr, _ = cKDTree(r).query(gt)
+    P = float(np.mean(d_rg < tau)); R = float(np.mean(d_gr < tau))
+    Fs = 2 * P * R / (P + R) if P + R > 0 else 0.0
+    return dict(task=task, f_score=Fs, precision=P, recall=R, tau_nm=T["tau_nm"],
+                chamfer_nm=float(0.5 * (np.mean(d_rg) + np.mean(d_gr)) * 1e3), offset_um=list(-shift),
+                time_s=sem.clock_s, score=Fs / (1 + sem.clock_s / 1800.0))
+
+
+def heightmap_mesh(height_um, pixel_um, path, x0_um=0.0, y0_um=0.0):
+    """Write a height map (rows towards -y, as the images) as a triangle mesh (PLY, um, centred on the field)."""
+    from .. import edmore
+    edmore.setup()
+    from sem_twin import scene3d
+    h = np.asarray(height_um, float)
+    H, W = h.shape
+    xx = (np.arange(W) - W / 2 + 0.5) * pixel_um + x0_um
+    yy = (H / 2 - np.arange(H) - 0.5) * pixel_um + y0_um
+    X, Y = np.meshgrid(xx, yy)
+    V = np.column_stack([X.ravel(), Y.ravel(), h.ravel()])
+    idx = np.arange(H * W).reshape(H, W)
+    a, b, c, d = idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel(), idx[1:, :-1].ravel(), idx[1:, 1:].ravel()
+    F = np.concatenate([np.column_stack([a, c, b]), np.column_stack([b, c, d])])
+    scene3d.save_ply(path, V, faces=F)
+    return path

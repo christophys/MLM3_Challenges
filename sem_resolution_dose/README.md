@@ -37,11 +37,14 @@ pip install -r requirements.txt
 
 Everything runs on **EDMORE** (https://github.com/ben-mengz/EDMORE), the Microscopy Hackathon 3 desktop app:
 the harnesses import its emtwin (`vendor/emtwin`), its TEM twin with the hidden column (`vendor/talos-twin`) and
-its SEM twin with the emtwin column (`vendor/sem-twin`). Use EDMORE's main branch:
+its SEM twin with the emtwin column (`vendor/sem-twin`). Use EDMORE's main branch (the hackathon release v0.4.1).
+Task S3 and the fully 3-D specimens need the SEM twin's `scene3d.py`, which comes with
+[EDMORE PR #8](https://github.com/ben-mengz/EDMORE/pull/8); until it is merged, check out its branch:
 
 ```sh
 git clone https://github.com/ben-mengz/EDMORE
 export EDMORE=$PWD/EDMORE                 # or keep EDMORE next to this repository
+git -C EDMORE checkout sem-3d-specimens   # for task S3, until EDMORE PR #8 is merged
 ```
 
 Part B of the notebook uses the SEM twin in EDMORE (SEM card → Open twin; SmartSEM EM API on port 8300), or
@@ -63,13 +66,13 @@ sem = GeminiSEM(task="S1", seed=3)         # practice seeds < 1000; the evaluati
 | `set_objective(excitation)` | relative | **free lens control.** Objective excitation (1 = focus at WD 5 mm for this beam; about −11 mm of focus per unit) |
 | `set_wd(wd_mm)` / `get_wd()` | mm | focus on a working distance, as SmartSEM `AP_WD` does (the read-back has a small hidden offset: focus from images) |
 | `set_stigmator(x_pct, y_pct)` | −100…100 | stigmators (`AP_STIG_X/_Y`) |
-| `move_stage(x_mm, y_mm, z_mm)` | mm | stage; the specimen covers the stub around (65, 65) mm; WD of the stage plane = 1.099 × (47.32 − z) |
+| `move_stage(x_mm, y_mm, z_mm, t_deg, r_deg)` | mm, deg | stage; the specimen covers the stub around (65, 65) mm; WD of the stage plane = 1.099 × (47.32 − z). Tilt −4 … 70° about the stage x axis and rotation about the stub normal (task S3) pivot about the centre of the stub surface (the specimen origin); 6°/s |
 | `set_scan(store, mag, scan_rate, line_avg)` | store 0-4, mag 1137-1.76e7, rate 0-15 | stores 1024×768, 512×384, 2048×1536, 3072×2304, 4096×3072; field width = 1003.4 mm / mag; dwell 62 ns … 1.64 ms |
 | `set_detector(name)` | `InLens`, `SE2`, `aBSD` | InLens: secondary electrons (material, edges); SE2: Everhart-Thornley (topography); aBSD: annular backscatter detector with four segments A-D (azimuths 45°, 135°, 225°, 315°) |
 | `acquire()` | | one frame: `image` (detected electrons per pixel; for aBSD a dict of four images), `pixel_size_nm`, `dwell_s`, `frame_time_s`, `probe_current_A`, `dose_e_per_nm2`, `wd_mm`, `clock_s` |
 | `probe_current()` | | probe current (A), as a Faraday cup measures it |
 | `scan_info()`, `state()` | | field width, pixel size, dwell, frame time; every setting, instrument clock, dose |
-| `truth()` | | practice seeds only: focus offset, residual astigmatism, aBSD gains and offsets, and for the last image the noise-free image, height and defocus of every pixel, probe d50 |
+| `truth()` | | practice seeds only: focus offset, residual astigmatism, aBSD gains and offsets, and for the last image the noise-free image, height and defocus of every pixel, probe d50; on 3-D scenes also the specimen point (`world_um`) and surface normal seen by every pixel |
 
 The instrument clock (`sem.clock_s`) counts frame times, stage moves, high-tension and detector changes: it is part
 of the score. Every frame also adds to the electron dose on the specimen.
@@ -113,9 +116,10 @@ and shot noise.
 The harness (`mlm3.sem.GeminiSEM`) and EDMORE's SEM twin (`python -m sem_twin`, SmartSEM Remote API on port 8300)
 share three things:
 
-- **The specimens.** The harness renders the twin's specimen model (`sem_twin/specimen.py`: calibration grid, tin
-  balls, gold on carbon, silk paper). The same seed gives the same sample, and the harness specimen coordinates map
-  to the twin's stage: stub centre plus (stage − hidden specimen origin).
+- **The specimens.** The harness renders the twin's specimen models (`sem_twin/specimen.py`: calibration grid, tin
+  balls, gold on carbon, silk paper; `sem_twin/scene3d.py`: the fully 3-D spheres, cubes, fracture surface and
+  pollen-like particles, and every tilted or rotated view). The same seed gives the same sample, and the harness
+  specimen coordinates map to the twin's stage: stub centre plus (stage − hidden specimen origin).
 - **The contrast model.** Secondary-electron yield, edge effect and interaction range follow `sem_twin/imaging.py`.
   `shot["display"]` is the frame as SmartSEM, and the twin, show it at brightness = contrast = 50 %. `shot["image"]`
   is the detected electron count.
@@ -141,9 +145,14 @@ calls as the physical GeminiSEM 500 does (calibrated on 3 Dec 2026, see above).
 ## The SEM twin in EDMORE: specimens, stage, auto functions
 
 The same instrument as an operator sees it, scripted through ZEISS's SmartSEM Remote API (EDMORE `vendor/sem-twin`,
-EM API on port 8300). It has a three-stub holder: Si calibration grid (x = 45 mm), tin balls on carbon (x = 65 mm),
-Au nanoparticles on carbon (x = 85 mm). Use it to try strategies in an operator's setting; the challenge is scored on
-the harness above.
+EM API on port 8300). Its holder carries eight 12.7 mm stubs in two rows (stage x / y in mm):
+
+| y = 65 mm | x = 45: Si calibration grid | x = 65: tin balls on carbon | x = 85: Au nanoparticles on carbon | x = 105: silk paper |
+|---|---|---|---|---|
+| **y = 45 mm (fully 3-D)** | **x = 45: SiO2 spheres** (some Au cores) | **x = 65: MgO / Cu2O cubes** | **x = 85: Al2O3 fracture surface** | **x = 105: pollen-like particles** |
+
+Stage tilt (−4 … 70°) and rotation pivot about the centre of the stub surface. Use the twin to try strategies in an
+operator's setting; the challenge is scored on the harness above.
 
 ```python
 from sem_twin.client import Dispatch          # on the real GeminiSEM PC: win32com.client.Dispatch
@@ -153,7 +162,7 @@ sem = Dispatch("CZ.EMApiCtrl.1", port=8300); sem.InitialiseRemoting()
 | What | Call |
 |---|---|
 | Read / set a parameter | `sem.Get("AP_MAG", 0)` → `(code, value)`; `sem.Set("AP_WD", "0.005")` (SI units) |
-| Specimen stub and position | `sem.MoveStage(0.085, 0.065, z, 0.0, 0.0, 0.0)` (m, deg; stubs at x = 45 / 65 / 85 mm: calibration grid, tin balls, Au on carbon; z at most 41.92 mm), poll `sem.Get("DP_STAGE_IS", 0)` until `Idle`; `sem.GetStagePosition()`. The specimen sits at WD ≈ 47.32 mm − z: set `AP_WD` there before an autofocus, which only searches a narrow range |
+| Specimen stub and position | `sem.MoveStage(x, y, z, tilt, rotation, 0.0)` (m, deg; stubs as in the table above; z at most 41.92 mm), poll `sem.Get("DP_STAGE_IS", 0)` until `Idle`; `sem.GetStagePosition()`. The specimen sits at WD ≈ 47.32 mm − z: set `AP_WD` there before an autofocus, which only searches a narrow range |
 | Beam | `AP_MANUALKV` (V), `DP_APERTURE` (index), `AP_IPROBE` (A), `DP_HIGH_CURRENT` |
 | Imaging | `AP_MAG`, `AP_WD`, `AP_STIG_X/_Y`, `DP_DETECTOR_TYPE` (InLens, SE2, ESB), `DP_IMAGE_STORE`, `sem.Execute("CMD_SCANRATE5")` |
 | Image | `sem.Execute("CMD_FREEZE_ALL")`, then `sem.Grab(0, 0, 1024, 768, 0, "file.tif")`, `CMD_UNFREEZE_ALL` |

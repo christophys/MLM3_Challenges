@@ -1,6 +1,12 @@
-# GeminiSEM: in focus everywhere on a 3-D surface, with the height map
+# GeminiSEM: 3-D surfaces: all-in-focus height maps (S2) and 3-D models from tilt series (S3)
 
 ML in Microscopy Hackathon 3 (HU Berlin site) · Christoph Koch, Manish Kumar, Meng Zhao
+
+The challenge has two parts. **S2** asks for an image in focus everywhere and a height map from a top view.
+**S3** asks for a full **3-D model** of fully 3-D specimens, from images at several stage tilts and rotations, high
+tensions and detectors. S3 is new; see [below](#s3-a-3-d-model-from-tilt-series).
+
+## S2: in focus everywhere, with the height map
 
 Two 3-D specimens are available:
 
@@ -58,7 +64,8 @@ millimetres down to about 10 nm, so any amount of training data can be acquired 
 - the harness generator `mlm3.sem.dataset.fields(n, specimen, seed, mags=...)` yields frames at random positions,
   magnifications and focus settings, each with its height and defocus per pixel (practice seeds);
 - the SEM twin in EDMORE gives the same samples (the harness renders the twin's specimens) through the SmartSEM API,
-  on its four stubs (calibration grid, tin balls, gold on carbon, silk paper) and specimen seeds.
+  on its eight stubs (calibration grid, tin balls, gold on carbon, silk paper, and the 3-D specimens of S3) and
+  specimen seeds.
 
 The digital twin has been shown to respond to API calls as the physical microscope, so tools developed on it can be
 moved to the real instrument.
@@ -80,6 +87,105 @@ twin at the top of Part B. It shows:
 - training data from the microscope;
 - the SEM twin in EDMORE.
 
+## S3: a 3-D model from tilt series
+
+**Goal: reconstruct the specimen in a region of interest as a 3-D model** (a triangle mesh, or a point cloud) that
+opens in a standard 3-D viewer (MeshLab, Blender, ParaView, the Windows 3D Viewer, macOS Preview, or an online
+viewer). Formats: **PLY** (ASCII or binary), **OBJ** or **STL**, in µm.
+
+Four fully 3-D specimens, modelled after real SEM images (silica spheres at 50 000×, MgO cubes with their size
+histograms, a polycrystalline fracture surface at 5 µm and 2 µm scale bars, raspberry-like particles at 500 nm):
+
+| Task | Specimen | Region of interest | τ | What it is |
+|---|---|---|---|---|
+| S3-a | `spheres` | 2 µm | 15 nm | SiO2 spheres, 120-300 nm, in hexagonal domains with vacancies, a partial second layer in the hollows; 15 % have a gold core |
+| S3-b | `cubes` | 25 µm | 150 nm | MgO cubes, 1-8 µm (lognormal), corner-truncated, flat or tumbled, piled; 8 % Cu2O |
+| S3-c | `fracture` | 10 µm | 80 nm | fracture surface of polycrystalline Al2O3: grains of 1-4 µm, intergranular facets, cleaved and pulled-out grains, buried ZrO2 inclusions, ZrO2 particles on the facets |
+| S3-d | `pollen` | 3 µm | 20 nm | polystyrene spheres, 0.5-0.9 µm, covered with ~50 nm silica bumps and 4 nm AuPd |
+
+```python
+sem = GeminiSEM(task="S3-c", seed=3)   # the stage starts at the centre of the region of interest, at 0° tilt
+sem.roi_um                             # where that is on the stub (µm from the stub centre): 0.2-1 mm away
+```
+
+**The specimens are fully 3-D.** The beam is cast through the scene, so a tilted view shows the sides of the
+spheres, cubes and grains, what hides behind them, and the larger range of depth along the tilted surface. Every
+surface carries fine texture (roughness, grains) for judging focus, and it blurs out of focus like the rest: each
+pixel is blurred at its own defocus.
+
+**Stage tilt and rotation** (`move_stage(t_deg=..., r_deg=...)`, tilt −4 … 70°, 6°/s) pivot about the centre of the
+stub surface, at stage (x0, y0) = starting stage position − `sem.roi_um`. The region of interest is 0.2-1 mm from
+that pivot, so it moves sideways and changes working distance when you tilt. For a point (x, y) from the pivot at
+height z (rotation 0, tilt T), the beam sees it at stage (x0 + x, y0 + y cos T − z sin T), and it rises by
+y sin T + z cos T towards the gun: re-centre and re-focus after every tilt. Tilt and rotation can be combined with the 4-segment aBSD.
+
+**Contrast and the high tension.** The images come from the same signal models as the twin's:
+
+- InLens (SE1): secant law of the local tilt, edge brightening, material yield;
+- SE2 (Everhart-Thornley): SE2 from backscattered electrons, shadowing towards the detector;
+- aBSD: backscatter yield η(Z) (Reuter), tilt law of Arnal et al.; each segment sees the surface from its azimuth,
+  with shadowing; the segments have hidden gains and offsets.
+
+The **information depth of backscattered electrons grows with the high tension** (0.15 × the Kanaya-Okayama range per
+layer). At 1 kV the image shows the surface and its coating; at 15-20 kV gold cores in the silica spheres and the
+ZrO2 inclusions under the alumina show through (Boughorbel et al. 2012). Low kV, on the other hand, gives a larger
+probe. Both can be used: low kV for the surface, high kV for what lies below it.
+
+**Score** (`mlm3.sem.score.score_s3(sem, "model.ply", task)`): the model is compared with the true surface, sampled as
+it is seen from tilts 0, 30 and 60° at eight rotations. Coordinates: µm, x and y along the stage axes at zero tilt and
+rotation, relative to the centre of the region of interest; z up. The overall position is not scored: the best
+translation is found first. Then
+
+- precision P = fraction of the model within τ of the true surface,
+- recall R = fraction of the true surface within τ of the model,
+- F = 2PR / (P + R), and **score = F × 1 / (1 + t / 1800 s)**, t the instrument time.
+
+A height map from a top view (S2's method) reaches only part of the recall, because it misses the sides and what lies
+under overhangs (spheres, tumbled cubes, pulled-out grains). Tilt series recover them.
+`mlm3.sem.score.heightmap_mesh(height_um, pixel_um, "model.ply")` turns a height map into a mesh.
+
+**Methods** that transfer to the real GeminiSEM 500 once the twin is calibrated to it:
+
+- stereo pairs and tilt series: stereophotogrammetry (Tondare et al. 2017), multi-view stereo, structure from motion;
+- shape from shading with the four aBSD segments (Reimer, Böngeler & Desai 1987; Paluszyński & Słówko 2005), with
+  the segment gains calibrated, for example at known stage tilts on a flat region;
+- depth from focus (S2), which fixes the absolute heights;
+- learned reconstruction trained on data collected from the twin (any number of seeds and views, with truth);
+  neural fields have been used for 3-D SEM (NFH-SEM, arXiv 2508.04728).
+
+**Literature on the image model** (the twin's `sem_twin/scene3d.py`):
+
+- H. Seiler, J. Appl. Phys. 54, R1 (1983): secondary electron emission; secant law.
+- L. Reimer, *Image Formation in Low-Voltage Scanning Electron Microscopy*, SPIE (1993); L. Reimer, *Scanning
+  Electron Microscopy*, Springer (1998).
+- F. Arnal, P. Verdier, P.-D. Vincensini, C. R. Acad. Sci. Paris 268, 1526 (1969): backscatter coefficient against
+  tilt.
+- K. Kanaya, S. Okayama, J. Phys. D 5, 43 (1972): electron range.
+- J. I. Goldstein et al., *Scanning Electron Microscopy and X-Ray Microanalysis*, 4th ed., Springer (2018):
+  information depth of BSE and SE.
+- F. Boughorbel, X. Zhuge, P. Potocek, B. Lich, Microsc. Microanal. 18 (S2), 560 (2012): depth from the variation of
+  the landing energy.
+- L. Reimer, R. Böngeler, V. Desai, Scanning Microsc. 1, 963 (1987): shape from shading with several detectors;
+  J. Paluszyński, W. Słówko, Vacuum 78, 533 (2005).
+- P. Cizmar, A. E. Vladár, B. Ming, M. T. Postek, Scanning 30, 381 (2008): ARTIMAGEN; P. Cizmar, C. G. Frase,
+  H. Bosse (2013): fast 3-D SEM simulation.
+- J. S. Villarrubia, V. N. Tondare, A. E. Vladár, Proc. SPIE 9778, 977809 (2016): virtual rough samples.
+- L. van Kessel, C. W. Hagen, SoftwareX 12, 100605 (2020): Nebula, GPU Monte Carlo (for calibrating the yields).
+- V. N. Tondare, J. S. Villarrubia, A. E. Vladár, Microsc. Microanal. 23, 967 (2017): 3-D from SEM
+  stereophotogrammetry.
+
+**Training data** come from the microscope as in S2: every seed is another sample, and the harness gives the true
+surface point and normal seen by every pixel (`truth()["last"]["world_um"]`, practice seeds). The same specimens are
+on the second row of stubs of the SEM twin in EDMORE.
+
+**Example notebook:** [example_3d_model.ipynb](example_3d_model.ipynb). It shows:
+
+- the region at 0°, 30° and 60° tilt, re-centred and re-focused after the tilt;
+- the surface sensitivity at 1 and 20 kV;
+- the four aBSD segments and a shape-from-shading height map;
+- the model as a mesh (PLY), viewed in 3-D and scored;
+- the same specimen, tilted, on the SEM twin in EDMORE.
+
 ## Setting up
 
 ```sh
@@ -89,11 +195,14 @@ pip install -r requirements.txt
 
 Everything runs on **EDMORE** (https://github.com/ben-mengz/EDMORE), the Microscopy Hackathon 3 desktop app:
 the harnesses import its emtwin (`vendor/emtwin`), its TEM twin with the hidden column (`vendor/talos-twin`) and
-its SEM twin with the emtwin column (`vendor/sem-twin`). Use EDMORE's main branch:
+its SEM twin with the emtwin column (`vendor/sem-twin`). Use EDMORE's main branch (the hackathon release v0.4.1).
+Task S3 and the fully 3-D specimens need the SEM twin's `scene3d.py`, which comes with
+[EDMORE PR #8](https://github.com/ben-mengz/EDMORE/pull/8); until it is merged, check out its branch:
 
 ```sh
 git clone https://github.com/ben-mengz/EDMORE
 export EDMORE=$PWD/EDMORE                 # or keep EDMORE next to this repository
+git -C EDMORE checkout sem-3d-specimens   # for task S3, until EDMORE PR #8 is merged
 ```
 
 Part B of the notebook uses the SEM twin in EDMORE (SEM card → Open twin; SmartSEM EM API on port 8300), or
@@ -115,13 +224,13 @@ sem = GeminiSEM(task="S2", seed=3)         # practice seeds < 1000; the evaluati
 | `set_objective(excitation)` | relative | **free lens control.** Objective excitation (1 = focus at WD 5 mm for this beam; about −11 mm of focus per unit) |
 | `set_wd(wd_mm)` / `get_wd()` | mm | focus on a working distance, as SmartSEM `AP_WD` does (the read-back has a small hidden offset: focus from images) |
 | `set_stigmator(x_pct, y_pct)` | −100…100 | stigmators (`AP_STIG_X/_Y`) |
-| `move_stage(x_mm, y_mm, z_mm)` | mm | stage; the specimen covers the stub around (65, 65) mm; WD of the stage plane = 1.099 × (47.32 − z) |
+| `move_stage(x_mm, y_mm, z_mm, t_deg, r_deg)` | mm, deg | stage; the specimen covers the stub around (65, 65) mm; WD of the stage plane = 1.099 × (47.32 − z). Tilt −4 … 70° about the stage x axis and rotation about the stub normal (task S3) pivot about the centre of the stub surface (the specimen origin); 6°/s |
 | `set_scan(store, mag, scan_rate, line_avg)` | store 0-4, mag 1137-1.76e7, rate 0-15 | stores 1024×768, 512×384, 2048×1536, 3072×2304, 4096×3072; field width = 1003.4 mm / mag; dwell 62 ns … 1.64 ms |
 | `set_detector(name)` | `InLens`, `SE2`, `aBSD` | InLens: secondary electrons (material, edges); SE2: Everhart-Thornley (topography); aBSD: annular backscatter detector with four segments A-D (azimuths 45°, 135°, 225°, 315°) |
 | `acquire()` | | one frame: `image` (detected electrons per pixel; for aBSD a dict of four images), `pixel_size_nm`, `dwell_s`, `frame_time_s`, `probe_current_A`, `dose_e_per_nm2`, `wd_mm`, `clock_s` |
 | `probe_current()` | | probe current (A), as a Faraday cup measures it |
 | `scan_info()`, `state()` | | field width, pixel size, dwell, frame time; every setting, instrument clock, dose |
-| `truth()` | | practice seeds only: focus offset, residual astigmatism, aBSD gains and offsets, and for the last image the noise-free image, height and defocus of every pixel, probe d50 |
+| `truth()` | | practice seeds only: focus offset, residual astigmatism, aBSD gains and offsets, and for the last image the noise-free image, height and defocus of every pixel, probe d50; on 3-D scenes also the specimen point (`world_um`) and surface normal seen by every pixel |
 
 The instrument clock (`sem.clock_s`) counts frame times, stage moves, high-tension and detector changes: it is part
 of the score. Every frame also adds to the electron dose on the specimen.
@@ -165,9 +274,10 @@ and shot noise.
 The harness (`mlm3.sem.GeminiSEM`) and EDMORE's SEM twin (`python -m sem_twin`, SmartSEM Remote API on port 8300)
 share three things:
 
-- **The specimens.** The harness renders the twin's specimen model (`sem_twin/specimen.py`: calibration grid, tin
-  balls, gold on carbon, silk paper). The same seed gives the same sample, and the harness specimen coordinates map
-  to the twin's stage: stub centre plus (stage − hidden specimen origin).
+- **The specimens.** The harness renders the twin's specimen models (`sem_twin/specimen.py`: calibration grid, tin
+  balls, gold on carbon, silk paper; `sem_twin/scene3d.py`: the fully 3-D spheres, cubes, fracture surface and
+  pollen-like particles, and every tilted or rotated view). The same seed gives the same sample, and the harness
+  specimen coordinates map to the twin's stage: stub centre plus (stage − hidden specimen origin).
 - **The contrast model.** Secondary-electron yield, edge effect and interaction range follow `sem_twin/imaging.py`.
   `shot["display"]` is the frame as SmartSEM, and the twin, show it at brightness = contrast = 50 %. `shot["image"]`
   is the detected electron count.
@@ -193,9 +303,14 @@ calls as the physical GeminiSEM 500 does (calibrated on 3 Dec 2026, see above).
 ## The SEM twin in EDMORE: specimens, stage, auto functions
 
 The same instrument as an operator sees it, scripted through ZEISS's SmartSEM Remote API (EDMORE `vendor/sem-twin`,
-EM API on port 8300). It has a three-stub holder: Si calibration grid (x = 45 mm), tin balls on carbon (x = 65 mm),
-Au nanoparticles on carbon (x = 85 mm). Use it to try strategies in an operator's setting; the challenge is scored on
-the harness above.
+EM API on port 8300). Its holder carries eight 12.7 mm stubs in two rows (stage x / y in mm):
+
+| y = 65 mm | x = 45: Si calibration grid | x = 65: tin balls on carbon | x = 85: Au nanoparticles on carbon | x = 105: silk paper |
+|---|---|---|---|---|
+| **y = 45 mm (fully 3-D)** | **x = 45: SiO2 spheres** (some Au cores) | **x = 65: MgO / Cu2O cubes** | **x = 85: Al2O3 fracture surface** | **x = 105: pollen-like particles** |
+
+Stage tilt (−4 … 70°) and rotation pivot about the centre of the stub surface. Use the twin to try strategies in an
+operator's setting; the challenge is scored on the harness above.
 
 ```python
 from sem_twin.client import Dispatch          # on the real GeminiSEM PC: win32com.client.Dispatch
@@ -205,7 +320,7 @@ sem = Dispatch("CZ.EMApiCtrl.1", port=8300); sem.InitialiseRemoting()
 | What | Call |
 |---|---|
 | Read / set a parameter | `sem.Get("AP_MAG", 0)` → `(code, value)`; `sem.Set("AP_WD", "0.005")` (SI units) |
-| Specimen stub and position | `sem.MoveStage(0.085, 0.065, z, 0.0, 0.0, 0.0)` (m, deg; stubs at x = 45 / 65 / 85 mm: calibration grid, tin balls, Au on carbon; z at most 41.92 mm), poll `sem.Get("DP_STAGE_IS", 0)` until `Idle`; `sem.GetStagePosition()`. The specimen sits at WD ≈ 47.32 mm − z: set `AP_WD` there before an autofocus, which only searches a narrow range |
+| Specimen stub and position | `sem.MoveStage(x, y, z, tilt, rotation, 0.0)` (m, deg; stubs as in the table above; z at most 41.92 mm), poll `sem.Get("DP_STAGE_IS", 0)` until `Idle`; `sem.GetStagePosition()`. The specimen sits at WD ≈ 47.32 mm − z: set `AP_WD` there before an autofocus, which only searches a narrow range |
 | Beam | `AP_MANUALKV` (V), `DP_APERTURE` (index), `AP_IPROBE` (A), `DP_HIGH_CURRENT` |
 | Imaging | `AP_MAG`, `AP_WD`, `AP_STIG_X/_Y`, `DP_DETECTOR_TYPE` (InLens, SE2, ESB), `DP_IMAGE_STORE`, `sem.Execute("CMD_SCANRATE5")` |
 | Image | `sem.Execute("CMD_FREEZE_ALL")`, then `sem.Grab(0, 0, 1024, 768, 0, "file.tif")`, `CMD_UNFREEZE_ALL` |

@@ -32,9 +32,13 @@ import numpy as np
 MATERIALS = {  # SE yield (relative), backscatter coefficient
     "carbon": (0.35, 0.06), "gold": (1.00, 0.48), "silicon": (0.30, 0.17), "tin": (0.90, 0.42),
     "silk": (0.45, 0.07)}
-TWIN_STUBS = {"calibration_grid": 45.0, "tin_balls": 65.0, "gold_on_carbon": 85.0, "paper": 105.0}   # stage x (mm)
+TWIN_STUBS = {"calibration_grid": (45.0, 65.0), "tin_balls": (65.0, 65.0), "gold_on_carbon": (85.0, 65.0),
+              "paper": (105.0, 65.0),                    # stub centres (stage mm) on the twin's holder
+              "spheres": (45.0, 45.0), "cubes": (65.0, 45.0), "fracture": (85.0, 45.0), "pollen": (105.0, 45.0)}
+STUBS_3D = ("spheres", "cubes", "fracture", "pollen")    # fully 3-D (EDMORE sem_twin/scene3d.py)
 KINDS = tuple(TWIN_STUBS) + ("tin_balls_3d", "gold_islands")
-TWIN_MATERIAL = np.array([0, 0, 1, 2, 0, 0, 1], np.uint8)   # twin material -> 0 substrate, 1 particle/fibre, 2 gold
+# twin material -> 0 substrate, 1 particle / fibre / grain, 2 gold (vacuum C Sn Au Si Al silk SiO2 PS Al2O3 ZrO2 AuPd MgO Cu2O)
+TWIN_MATERIAL = np.array([0, 0, 1, 2, 0, 0, 1, 1, 1, 1, 1, 2, 1, 1], np.uint8)
 
 
 def _hash(ix, iy, seed, salt):
@@ -182,8 +186,13 @@ class Specimen:
         return S[m]
 
     # ---------------------------------------------------------------- maps
-    def render(self, xc, yc, dx, nx, ny):
-        """Maps on a grid of nx x ny points with spacing dx (um), centred on (xc, yc); rows run towards -y."""
+    def render(self, xc, yc, dx, nx, ny, tilt_deg=0.0, rot_deg=0.0):
+        """Maps on a grid of nx x ny points with spacing dx (um), centred on the beam; (xc, yc) is the specimen
+        point under the beam at zero tilt and rotation; rows run towards -y. Under stage tilt / rotation (about the
+        centre of the stub surface) and on the 3-D stubs, the beam is cast through the 3-D specimen
+        (EDMORE sem_twin/scene3d.py) and ``h`` is the height towards the gun (um) of every point."""
+        if self.kind in STUBS_3D or (self.kind in TWIN_STUBS and (abs(tilt_deg) > 1e-6 or abs(rot_deg) > 1e-6)):
+            return self._render_scene(xc, yc, dx, nx, ny, tilt_deg, rot_deg)
         x = xc + (np.arange(nx) - nx / 2 + 0.5) * dx
         y = yc - (np.arange(ny) - ny / 2 + 0.5) * dx
         X, Y = np.meshgrid(x, y)
@@ -252,7 +261,34 @@ class Specimen:
     # ---------------------------------------------------------------- the twin's specimens
     def world_nm(self, X, Y):
         """Twin world coordinates (nm) of specimen coordinates X, Y (um from the stub centre)."""
-        return (TWIN_STUBS[self.kind] * 1e3 + X) * 1e3, (65.0e3 + Y) * 1e3
+        cx, cy = TWIN_STUBS[self.kind]
+        return (cx * 1e3 + X) * 1e3, (cy * 1e3 + Y) * 1e3
+
+    def view(self, xc, yc, dx, nx, ny, tilt_deg=0.0, rot_deg=0.0):
+        """The twin's scene3d.View of this field (the pivot is the centre of the stub surface)."""
+        from .. import edmore
+        edmore.setup()
+        from sem_twin import scene3d
+        cx, cy = TWIN_STUBS[self.kind]
+        P = self.world_nm(np.float64(xc), np.float64(yc))
+        return scene3d.View(stub=self.kind, centre=(cx * 1e6, cy * 1e6), stage=(float(P[0]), float(P[1])),
+                            tilt_deg=float(tilt_deg), rot_deg=float(rot_deg), width=int(nx), height=int(ny),
+                            pixel_nm=float(dx) * 1e3, seed=self.seed, detail_nm=float(self.detail_nm or 0.0))
+
+    def _render_scene(self, xc, yc, dx, nx, ny, tilt_deg, rot_deg):
+        from sem_twin import scene3d
+        v = self.view(xc, yc, dx, nx, ny, tilt_deg, rot_deg)
+        cx, cy = TWIN_STUBS[self.kind]
+        gb = scene3d.render_gbuffer(v)
+        sig = scene3d.signals(gb, self.kv, v.pixel_nm)
+        tm = np.where((gb.coat > 0) & (gb.coat_t > 1.0), gb.coat, gb.body).astype(np.int64)
+        x = xc + (np.arange(nx) - nx / 2 + 0.5) * dx
+        y = yc - (np.arange(ny) - ny / 2 + 0.5) * dx
+        return dict(se=np.asarray(sig["InLens"], float), se2=np.asarray(sig["SE2"], float),
+                    bsd=[np.asarray(b, float) for b in sig["BSD"]], eta=np.asarray(sig["eta"], float),
+                    nx=gb.n[..., 0], ny=gb.n[..., 1], nz=gb.n[..., 2], h=gb.w * 1e-3,
+                    material=TWIN_MATERIAL[np.clip(tm, 0, len(TWIN_MATERIAL) - 1)], x=x, y=y,
+                    world_um=gb.p * 1e-3 - np.array([cx * 1e3, cy * 1e3, 0.0]))     # specimen frame (um from the stub centre)
 
     def _render_twin(self, X, Y, x, y, dx):
         from .. import edmore

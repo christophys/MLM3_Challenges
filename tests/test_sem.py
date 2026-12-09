@@ -53,3 +53,32 @@ def test_absd_has_four_segments():
     sem.set_eht(15.0); sem.set_detector("aBSD"); sem.set_scan(store=1, mag=20_000, scan_rate=3)
     shot = sem.acquire()
     assert isinstance(shot["image"], dict) and len(shot["image"]) == 4
+
+
+def test_s3_tilt_pivots_about_the_stub_centre():
+    """S3: after a tilt about the centre of the stub surface, the re-centred stage sees the region again."""
+    import math
+    sem = GeminiSEM(task="S3-d", seed=3)
+    sem.set_scan(store=1, mag=1003.4e3 / 4.0, scan_rate=0)
+    ox, oy = sem.stage["x_mm"] - sem.roi_um[0] * 1e-3, sem.stage["y_mm"] - sem.roi_um[1] * 1e-3
+    t = math.radians(30.0)
+    sem.move_stage(y_mm=oy + sem.roi_um[1] * math.cos(t) * 1e-3, t_deg=30.0)
+    sem.acquire()
+    L = sem.truth()["last"]
+    H, W = L["height_um"].shape
+    seen = L["world_um"][H // 2, W // 2]
+    assert abs(seen[0] - sem.roi_um[0]) < 1.0 and abs(seen[1] - sem.roi_um[1]) < 1.0
+    assert abs(L["height_um"][H // 2, W // 2] - sem.roi_um[1] * math.sin(t)) < 2.0     # it rose (or fell) with the tilt
+
+
+def test_s3_score_heightmap_beats_a_plane(tmp_path):
+    from mlm3.sem.score import score_s3, heightmap_mesh
+    sem = GeminiSEM(task="S3-d", seed=3)
+    sem.set_scan(store=1, mag=1003.4e3 / 3.9, scan_rate=0)
+    sem.acquire()
+    h = sem.truth()["last"]["height_um"]
+    px = sem.scan_info()["pixel_size_nm"] * 1e-3
+    good = score_s3(sem, heightmap_mesh(h, px, tmp_path / "h.ply"), "S3-d")
+    flat = score_s3(sem, heightmap_mesh(np.zeros_like(h), px, tmp_path / "f.ply"), "S3-d")
+    assert good["f_score"] > 0.6 > flat["f_score"]
+    assert 0 < good["score"] <= good["f_score"]

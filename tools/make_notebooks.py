@@ -260,12 +260,14 @@ except Exception as ex:
 """
 
 SEM_TWIN_IMAGE = r"""
-# the twin's holder: stub -> (stage x in m, a magnification that suits it, focus above the stub surface in m)
-STUBS = {"calibration_grid": (0.045, 5000, 0.0), "tin_balls": (0.065, 2000, 0.0),
-         "gold_on_carbon": (0.085, 50000, 0.0), "paper": (0.105, 2500, 30e-6)}
+# the twin's holder, two rows of stubs: stub -> (stage x, y in m, a magnification that suits it, focus above the stub
+# surface in m). The second row (y 45 mm) holds the fully 3-D specimens.
+STUBS = {"calibration_grid": (0.045, 0.065, 5000, 0.0), "tin_balls": (0.065, 0.065, 2000, 0.0),
+         "gold_on_carbon": (0.085, 0.065, 50000, 0.0), "paper": (0.105, 0.065, 2500, 30e-6),
+         "spheres": (0.045, 0.045, 60000, 0.0), "cubes": (0.065, 0.045, 5000, 3e-6),
+         "fracture": (0.085, 0.045, 10000, 0.0), "pollen": (0.105, 0.045, 100000, 0.5e-6)}
 if twin is not None:
-    stub_x, twin_mag, above = STUBS[TWIN_SAMPLE]
-    stub_y = 0.065
+    stub_x, stub_y, twin_mag, above = STUBS[TWIN_SAMPLE]
     if TWIN_AT is not None:
         stub_x, stub_y = TWIN_AT
     twin_mag = TWIN_MAG or twin_mag
@@ -278,7 +280,8 @@ if twin is not None:
     t0 = time.time()
     while twin.Get("DP_RUNUPSTATE", 0)[1] != "Beam On" and time.time() - t0 < 120:   # wait for the run-up
         time.sleep(0.5)
-    twin.MoveStage(stub_x, stub_y, z, 0.0, 0.0, 0.0)                       # metres; the stub of the specimen
+    tilt, rot = globals().get("TWIN_TILT", 0.0), globals().get("TWIN_ROT", 0.0)   # degrees; pivot: centre of the stub surface
+    twin.MoveStage(stub_x, stub_y, z, tilt, rot, 0.0)                     # metres, degrees; the stub of the specimen
     time.sleep(0.5); t0 = time.time()
     while twin.Get("DP_STAGE_IS", 0)[1] != "Idle" and time.time() - t0 < 60:
         time.sleep(0.3)
@@ -295,7 +298,7 @@ if twin is not None:
     im = np.array(Image.open(out))
     print("%s: grabbed in %.1f s, mag %.0f, WD %.3f mm, probe current %.2f nA" % (
         TWIN_SAMPLE, time.time() - t0, twin.Get("AP_MAG", 0)[1], twin.Get("AP_WD", 0)[1] * 1e3, twin.Get("AP_IPROBE", 0)[1] * 1e9))
-    plt.figure(figsize=(7, 5.2)); plt.imshow(im, cmap="gray", vmin=0, vmax=255); plt.title("EDMORE SEM twin: " + TWIN_SAMPLE); plt.axis("off"); plt.show()
+    plt.figure(figsize=(7, 5.2)); plt.imshow(im, cmap="gray", vmin=0, vmax=255); plt.title("EDMORE SEM twin: %s, tilt %.0f°" % (TWIN_SAMPLE, tilt)); plt.axis("off"); plt.show()
 """
 
 
@@ -415,8 +418,8 @@ See the README.
                      'SAME_AS_HARNESS = True           # the place, seed, magnification and kV of the S1-a candidate\n'
                      'TWIN_SEED = sem.seed if SAME_AS_HARNESS else None\n'
                      'from mlm3.sem.specimen import TWIN_STUBS\n'
-                     'TWIN_AT = ((TWIN_STUBS[TWIN_SAMPLE] + sem.stage["x_mm"] - sem._specimen_origin[0]) * 1e-3,\n'
-                     '           (65.0 + sem.stage["y_mm"] - sem._specimen_origin[1]) * 1e-3) if SAME_AS_HARNESS else None\n'
+                     'TWIN_AT = ((TWIN_STUBS[TWIN_SAMPLE][0] + sem.stage["x_mm"] - sem._specimen_origin[0]) * 1e-3,\n'
+                     '           (TWIN_STUBS[TWIN_SAMPLE][1] + sem.stage["y_mm"] - sem._specimen_origin[1]) * 1e-3) if SAME_AS_HARNESS else None\n'
                      'TWIN_MAG, TWIN_KV = (sem.mag, sem.eht_kv) if SAME_AS_HARNESS else (None, None)\n' + SEM_TWIN_IMAGE),
         ]
     else:
@@ -439,7 +442,8 @@ Choose the **specimen** at the top of each part:
 
 - Part A: `tin_balls` or `paper` (handmade silk paper). These are the SEM twin's own specimens, so the same seed gives
   the same sample in the harness and in the twin.
-- Part B: one of the twin's four stubs (calibration grid, tin balls, gold on carbon, paper).
+- Part B: one of the twin's eight stubs (calibration grid, tin balls, gold on carbon, paper; spheres, cubes,
+  fracture, pollen).
 
 The paper model gives images like the SEM gallery of The Paper Project (100 % silk handmade paper at 100×, 1000× and
 2500×; experimental images at https://paperproject.org/semgallery/semgallery4c.html).
@@ -598,10 +602,221 @@ See the README.
                      'SAME_AS_HARNESS = True           # the place and seed of Part A\n'
                      'TWIN_SEED = SEED if SAME_AS_HARNESS else None\n'
                      'from mlm3.sem.specimen import TWIN_STUBS\n'
-                     'TWIN_AT = ((TWIN_STUBS[TWIN_SAMPLE] + sem.stage["x_mm"] - sem._specimen_origin[0]) * 1e-3,\n'
-                     '           (65.0 + sem.stage["y_mm"] - sem._specimen_origin[1]) * 1e-3) if SAME_AS_HARNESS else None\n'
+                     'TWIN_AT = ((TWIN_STUBS[TWIN_SAMPLE][0] + sem.stage["x_mm"] - sem._specimen_origin[0]) * 1e-3,\n'
+                     '           (TWIN_STUBS[TWIN_SAMPLE][1] + sem.stage["y_mm"] - sem._specimen_origin[1]) * 1e-3) if SAME_AS_HARNESS else None\n'
                      'TWIN_MAG, TWIN_KV = (T["mag"], T["eht_kv"]) if SAME_AS_HARNESS else (None, None)\n' + SEM_TWIN_IMAGE),
         ]
+    return nb_of(body)
+
+
+def sem3d_notebook():
+    """Task S3: a 3-D model of a fully 3-D specimen from tilt series (sem_3d_surface/example_3d_model.ipynb)."""
+    body = [
+        ("md", """
+# GeminiSEM: a 3-D model from tilt series (task S3, example)
+
+**Part A** uses the challenge harness on one of the four fully 3-D specimens (spheres, cubes, a fracture surface,
+pollen-like particles): stage tilt and rotation about the centre of the stub surface, re-centring and re-focusing,
+the surface sensitivity of the high tension, the four aBSD segments, a 3-D model as a mesh, and the score.
+**Part B** shows the same specimen, tilted, on the SEM twin in EDMORE through the SmartSEM Remote API.
+
+The model is a PLY, OBJ or STL file in µm that opens in any standard 3-D viewer (MeshLab, Blender, ParaView, the
+Windows 3D Viewer, macOS Preview). See the README for the coordinates and the score.
+"""),
+        ("code", SETUP + r"""
+import os
+EDMORE = os.environ.get("EDMORE")
+from mlm3.sem import GeminiSEM
+from mlm3.sem.score import score_s3, S3_TASKS, heightmap_mesh
+
+TASK = "S3-d"          # S3-a spheres, S3-b cubes, S3-c fracture, S3-d pollen
+SEED = 3               # practice seed: another seed gives another sample of the same kind
+sem = GeminiSEM(task=TASK, seed=SEED)
+T = S3_TASKS[TASK]
+print(TASK, T, "| region of interest at", np.round(sem.roi_um, 1), "um from the stub centre")
+
+FIELD_UM = 1.3 * T["roi_um"]                       # a little more than the region
+sem.set_eht(5.0); sem.set_scan(store=1, mag=1003.4e3 / FIELD_UM, scan_rate=5)    # 512 x 384 frames
+START = dict(sem.stage)
+PIVOT = (START["x_mm"] - sem.roi_um[0] * 1e-3, START["y_mm"] - sem.roi_um[1] * 1e-3)   # centre of the stub surface
+PX_UM = sem.scan_info()["pixel_size_nm"] * 1e-3
+print("field %.2f um, pixel %.1f nm, tau %.0f nm" % (FIELD_UM, PX_UM * 1e3, T["tau_nm"]))
+"""),
+        ("md", """
+## Part A: tilt about the centre of the stub surface
+
+Tilt and rotation pivot about the centre of the stub surface, 0.2-1 mm away from the region. After a tilt the region
+has moved sideways and up or down: `goto` puts it back under the beam and focuses on it. For a point (x, y) from the
+pivot at height z, rotation R and tilt T, the rotation turns (x, y) into (u, v); the beam then sees the point at stage
+(x0 + u, y0 + v cos T − z sin T), and the point rises by v sin T + z cos T towards the gun.
+"""),
+        ("code", r"""
+def goto(tilt, rot=0.0, z_um=0.0):
+    # put the region's centre (height z_um) under the beam at this tilt and rotation, and focus on it
+    a, t = math.radians(rot), math.radians(tilt)
+    x, y = sem.roi_um
+    u, v = x * math.cos(a) - y * math.sin(a), x * math.sin(a) + y * math.cos(a)
+    sem.move_stage(x_mm=PIVOT[0] + u * 1e-3, y_mm=PIVOT[1] + (v * math.cos(t) - z_um * math.sin(t)) * 1e-3,
+                   t_deg=tilt, r_deg=rot)
+    rise_um = v * math.sin(t) + z_um * math.cos(t)
+    sem.set_wd(sem.stage_wd_mm() - rise_um * 1e-3 + globals().get("FOCUS_CORR_MM", 0.0))
+    return rise_um
+
+def sharpness(im):
+    from scipy.ndimage import laplace, uniform_filter
+    s = uniform_filter(im.astype(float), 2)
+    return float(np.mean(laplace(s) ** 2) / (s.mean() + 1))
+
+# The WD that SmartSEM reports has a small hidden offset: find focus from images once, at 0° tilt, and keep the
+# correction for every later set_wd (it does not depend on tilt or high tension)
+FOCUS_CORR_MM = 0.0
+goto(0)
+wd0 = sem.get_wd(); d_um = np.linspace(-8, 8, 9)
+sh = []
+for d in d_um:
+    sem.set_wd(wd0 + d * 1e-3); sh.append(sharpness(sem.acquire()["image"]))
+k = int(np.clip(np.argmax(sh), 1, len(sh) - 2))
+a, b, c = sh[k - 1], sh[k], sh[k + 1]
+best = d_um[k] + 0.5 * (a - c) / (a - 2 * b + c) * (d_um[1] - d_um[0])          # parabola through the peak
+FOCUS_CORR_MM = best * 1e-3
+print("focus correction %.2f um (truth, practice: %.2f um)" % (best, -sem.truth()["focus_offset_mm"] * 1e3))
+
+def view_to_roi(h_um, stage, tilt, rot):
+    # specimen points (um, region frame) of every pixel of a frame, from its height towards the gun (h_um, per
+    # pixel, relative to the pivot): undo the tilt and rotation about the pivot
+    H, W = h_um.shape
+    a_ = (np.arange(W) - W / 2 + 0.5) * PX_UM + (stage["x_mm"] - PIVOT[0]) * 1e3
+    b_ = -(np.arange(H) - H / 2 + 0.5) * PX_UM + (stage["y_mm"] - PIVOT[1]) * 1e3
+    A, B = np.meshgrid(a_, b_)
+    t, r = math.radians(tilt), math.radians(rot)
+    y1 = B * math.cos(t) + h_um * math.sin(t)          # undo the tilt (about the stage x axis)
+    z1 = -B * math.sin(t) + h_um * math.cos(t)
+    x2 = A * math.cos(r) + y1 * math.sin(r)            # undo the rotation (about the stub normal)
+    y2 = -A * math.sin(r) + y1 * math.cos(r)
+    return np.stack([x2 - sem.roi_um[0], y2 - sem.roi_um[1], z1], -1)
+
+views = {}
+t0 = time.time()
+for tilt in (0, 30, 60):
+    rise = goto(tilt)
+    shot = sem.acquire(); L = sem.truth()["last"]                       # truth: practice seeds only
+    views[tilt] = dict(display=shot["display"], h=L["height_um"], world=L["world_um"], stage=dict(sem.stage))
+    print("tilt %2d: region rose %8.1f um, WD %.3f mm" % (tilt, rise, sem.get_wd()))
+print("%.0f s of computing, instrument time %.0f s" % (time.time() - t0, sem.clock_s))
+fig, ax = plt.subplots(2, 3, figsize=(15, 8))
+for k, tilt in enumerate(views):
+    ax[0, k].imshow(views[tilt]["display"], cmap="gray", vmin=0, vmax=255); ax[0, k].set_title("InLens, tilt %d°" % tilt)
+    im = ax[1, k].imshow(views[tilt]["world"][..., 2]); ax[1, k].set_title("height above the stub (truth, um)")
+    plt.colorbar(im, ax=ax[1, k])
+for a in ax.ravel(): a.axis("off")
+plt.tight_layout(); plt.show()
+# the geometry: the specimen points from the heights agree with the truth
+P = view_to_roi(views[30]["h"], views[30]["stage"], 30, 0)
+W_ = views[30]["world"] - np.array([*sem.roi_um, 0.0])
+print("view_to_roi against truth at 30°: median error %.1f nm" % (np.median(np.linalg.norm(P - W_, axis=-1)) * 1e3))
+"""),
+        ("md", """
+**Surface sensitivity of the high tension.** The information depth of backscattered electrons grows with the high
+tension (0.15 × the Kanaya-Okayama range per layer). At 1 kV the aBSD sum shows the surface and its coating; at 20 kV
+it also shows what lies beneath: gold cores in the silica spheres (`S3-a`), ZrO2 inclusions in the alumina grains
+(`S3-c`), the polystyrene core under the silica bumps (`S3-d`). The low-kV probe is larger.
+"""),
+        ("code", r"""
+goto(0); wd = sem.get_wd()
+fig, ax = plt.subplots(1, 4, figsize=(18, 4))
+for k, kv in enumerate((1.0, 20.0)):
+    sem.set_eht(kv); sem.set_wd(wd)                     # the objective excitation for this WD depends on the high tension
+    sem.set_detector("InLens"); ax[2 * k].imshow(sem.acquire()["display"], cmap="gray", vmin=0, vmax=255)
+    ax[2 * k].set_title("InLens, %.0f kV" % kv)
+    sem.set_detector("aBSD"); seg = sem.acquire()["image"]
+    ax[2 * k + 1].imshow(sum(seg[s].astype(float) for s in "ABCD"), cmap="gray"); ax[2 * k + 1].set_title("aBSD sum, %.0f kV" % kv)
+for a in ax: a.axis("off")
+plt.tight_layout(); plt.show()
+sem.set_eht(5.0); sem.set_wd(wd); sem.set_detector("InLens")
+"""),
+        ("md", """
+## A baseline: shape from shading with the four aBSD segments
+
+Each segment sees the surface from one azimuth (A 45°, B 135°, C 225°, D 315°), so (A + D − B − C) and (A + B − C − D)
+over the sum follow the surface slopes along x and y. The segments' gains are hidden: here they are equalised on
+flat ground and the slope scale is fitted to the truth (practice). On the real instrument one calibrates both by
+imaging a flat region at known stage tilts. The slopes are integrated to a height map (Frankot-Chellappa).
+"""),
+        ("code", r"""
+goto(0)
+sem.set_detector("aBSD"); seg = {s: v.astype(float) for s, v in sem.acquire()["image"].items()}
+L = sem.truth()["last"]; nrm = L["normal"]
+flat = nrm[..., 2] > 0.995                                          # practice: flat ground; find it yourself
+g = np.array([seg[s][flat].mean() for s in "ABCD"]); g /= g.mean()
+c = {s: seg[s] / gi for s, gi in zip("ABCD", g)}
+from scipy.ndimage import gaussian_filter
+tot = gaussian_filter(sum(c.values()), 1) + 1e-6
+sx = gaussian_filter(c["A"] + c["D"] - c["B"] - c["C"], 1) / tot
+sy = gaussian_filter(c["A"] + c["B"] - c["C"] - c["D"], 1) / tot
+nz = np.clip(nrm[..., 2], 0.2, 1)
+kx = np.sum(sx * -nrm[..., 0] / nz) / np.sum(sx * sx)              # slope scale, fitted on the truth (practice)
+ky = np.sum(sy * -nrm[..., 1] / nz) / np.sum(sy * sy)
+p, q = kx * sx, -ky * sy                                            # dz/dcolumn, dz/drow (rows run towards -y)
+
+def frankot_chellappa(p, q):
+    H, W = p.shape
+    WX, WY = np.meshgrid(np.fft.fftfreq(W) * 2 * np.pi, np.fft.fftfreq(H) * 2 * np.pi)
+    d = WX ** 2 + WY ** 2; d[0, 0] = 1
+    Z = (-1j * WX * np.fft.fft2(p) - 1j * WY * np.fft.fft2(q)) / d; Z[0, 0] = 0
+    return np.real(np.fft.ifft2(Z))
+
+h_sfs = frankot_chellappa(p, q) * PX_UM
+h_sfs -= np.percentile(h_sfs, 5)
+sem.set_detector("InLens")
+fig, ax = plt.subplots(1, 3, figsize=(15, 4))
+ax[0].imshow(sx, cmap="gray"); ax[0].set_title("x slope: (A+D-B-C)/sum")
+im = ax[1].imshow(h_sfs); ax[1].set_title("height from shading (um)"); plt.colorbar(im, ax=ax[1])
+im = ax[2].imshow(views[0]["h"]); ax[2].set_title("height, truth (um)"); plt.colorbar(im, ax=ax[2])
+for a in ax: a.axis("off")
+plt.show()
+"""),
+        ("md", """
+## The 3-D model: a mesh, a viewer, the score
+
+`heightmap_mesh` writes a height map as a triangle mesh (PLY, µm, centred on the field). Open `model_sfs.ply` in
+MeshLab, Blender or any 3-D viewer. For comparison, the true height map of the top view and the true surface points of
+the three tilted views (practice only) show what a top view can reach and what the tilt series adds.
+"""),
+        ("code", r"""
+heightmap_mesh(h_sfs, PX_UM, "model_sfs.ply")
+print("shape from shading:   ", {k: (round(v, 3) if isinstance(v, float) else v) for k, v in score_s3(sem, "model_sfs.ply", TASK).items() if k in ("f_score", "precision", "recall", "score")})
+heightmap_mesh(views[0]["h"], PX_UM, "model_top_truth.ply")
+print("true top-view heights:", {k: round(v, 3) for k, v in score_s3(sem, "model_top_truth.ply", TASK).items() if k in ("f_score", "precision", "recall")})
+from sem_twin import scene3d
+pts = np.concatenate([view_to_roi(v["h"], v["stage"], tilt, 0).reshape(-1, 3) for tilt, v in views.items()])
+scene3d.save_ply("model_views_truth.ply", pts)                         # a point cloud also scores
+print("true points, 3 tilts: ", {k: round(v, 3) for k, v in score_s3(sem, "model_views_truth.ply", TASK).items() if k in ("f_score", "precision", "recall")})
+
+V, F = scene3d.load_mesh("model_sfs.ply")
+fig = plt.figure(figsize=(12, 5))
+for k, (name, h) in enumerate((("shape from shading", h_sfs), ("truth", views[0]["h"]))):
+    ax = fig.add_subplot(1, 2, k + 1, projection="3d")
+    s = max(1, h.shape[1] // 128)
+    hh = h[::s, ::s]; X, Y = np.meshgrid(np.arange(hh.shape[1]) * s * PX_UM, -np.arange(hh.shape[0]) * s * PX_UM)
+    ax.plot_surface(X, Y, hh, cmap="viridis", linewidth=0); ax.set_title(name); ax.set_box_aspect((1, 0.75, 0.4))
+plt.show()
+"""),
+        ("md", """
+The tilt series is where the rest of the score lies: the sides of the particles, the faces of the cubes and grains,
+what hides under overhangs. Ways to get there: stereo between views (the views above share the region, with known
+tilt), depth from focus on each tilted view (S2), shading per view, and learned models trained on data from the
+microscope, where `truth()["last"]["world_um"]` gives the specimen point seen by every pixel (practice seeds).
+
+## Part B: the SEM twin in EDMORE
+
+The fully 3-D specimens sit on the second row of the twin's holder (y = 45 mm). The cell below goes to the stub of
+Part A's specimen, at `TWIN_TILT`, and grabs an image through the SmartSEM API.
+"""),
+        ("code", SEM_TWIN),
+        ("code", 'TWIN_SAMPLE = T["specimen"]        # spheres, cubes, fracture, pollen (or calibration_grid, tin_balls, gold_on_carbon, paper)\n'
+                 'TWIN_TILT, TWIN_ROT = 30.0, 0.0     # degrees; the stage pivots about the centre of the stub surface\n'
+                 'TWIN_SEED, TWIN_AT, TWIN_MAG, TWIN_KV = SEED, None, None, 5.0\n' + SEM_TWIN_IMAGE),
+    ]
     return nb_of(body)
 
 
@@ -610,4 +825,5 @@ if __name__ == "__main__":
         nbf.write(titan_notebook(lev), ROOT / f"titan_column_{lev}" / "example.ipynb")
     nbf.write(sem_notebook("S1"), ROOT / "sem_resolution_dose" / "example.ipynb")
     nbf.write(sem_notebook("S2"), ROOT / "sem_3d_surface" / "example.ipynb")
+    nbf.write(sem3d_notebook(), ROOT / "sem_3d_surface" / "example_3d_model.ipynb")
     print("written")
