@@ -37,8 +37,9 @@ therefore runs on the twin and, later, on the instrument.
     propagates it through the specimen with abTEM. It takes about 60-80 s per image.
 - **SEM twin** (GeminiSEM 500, EDMORE `vendor/sem-twin`):
   - Speaks the ZEISS **SmartSEM Remote API** (`CZ.EMApiCtrl.1`) on port 8300.
-  - The holder carries three stubs: a calibration grid, tin balls and Au on carbon.
-  - It has InLens, SE2, ESB/AsB and STEM detectors, autofocus and autostigmation.
+  - The holder carries eight stubs: a calibration grid, tin balls, Au on carbon and silk paper, and four fully 3-D
+    specimens (spheres, cubes, a fracture surface, pollen-like particles); the stage tilts about the stub surface.
+  - It has InLens, SE2, ESB/AsB, STEM and 4-segment aBSD detectors, autofocus and autostigmation.
   - Its calibration comes from a physical GeminiSEM 500 (3 Dec 2026): field width, probe currents, scan timing,
     stage and detector gain.
 - **emtwin** is the Koch group's Runge-Kutta ray tracer for electron-optical columns, now part of EDMORE
@@ -67,11 +68,21 @@ What the challenges use from each:
     3-D height; SmartSEM scan rates, stores and dose; hidden focus offset, astigmatism, drift and aBSD segment gains.
   - Instrument time is counted as on the real microscope.
 
-Every notebook has two parts:
+**Option A and option B.** Every challenge that can run on EDMORE's twins does so by default (**option A**: start
+the twin first, in the EDMORE app or from its folder). The challenge harness is the backup (**option B**: in-process,
+no server). Both are driven with **the same commands**, the vendor API, through an object called `twin` in every
+notebook, so code moves between them, and later to the real instrument, unchanged:
 
-- **Part A** uses the challenge harness: what your solution calls and what is scored.
-- **Part B** does the same on the EDMORE twin through the vendor API (choosing a specimen and stage position, high
-  magnification, the TEM full simulation). Part B is skipped when no twin is running.
+| Challenges | `twin` | Commands on both options | Without a running twin |
+|---|---|---|---|
+| SEM (`sem_resolution_dose`, `sem_3d_surface`) | `open_session(task, seed).twin` | ZEISS SmartSEM Remote API (`Get`, `Set`, `Execute`, `MoveStage`, `Grab`) | the GeminiSEM harness answers the same calls |
+| Titan column L1-L3 | `open_titan(level, seed)` | AutoScript: free lens control by `twin.column`, `acquire_camera_image` | the column oracle in-process |
+| HRTEM surrogate (2.5) | `hrtem.source()` | `twin.make_pair(sample, x, y, dose, seed)` (option A through AutoScript) | the multiscale engine in-process |
+
+Both options are scored (`score_s1(s)`, `score_s2(s, ...)`, `score_s3(s, ...)`, `mlm3.column_oracle.score`,
+`python -m mlm3.hrtem ... --backend edmore|harness`). Operator-only features (the TEM twin's high magnification and full
+simulation, the SEM twin's auto functions and live page) need option A. Zone-axis alignment (3.11), the GUI agent
+(3.12) and the skill factory (3.13) run on the twins only.
 
 ## Setting up
 

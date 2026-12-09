@@ -88,3 +88,19 @@ def test_server_round_trip():
         assert "z_mm" in json.dumps(col.truth())
     finally:
         srv.shutdown()
+
+
+def test_free_lens_control_option_b_speaks_autoscript():
+    """Option B answers the same AutoScript calls as the TEM twin (option A): twin.column and the camera."""
+    from autoscript_tem_microscope_client.enumerations import CameraType
+    from mlm3.column_oracle.twin import open_titan, ColumnControl, backend_of
+    twin = open_titan("L1", seed=3, prefer="harness")
+    assert backend_of(twin) == "harness"
+    col = ColumnControl(twin)
+    assert "intermediate_lens" in col.hidden_parameters()
+    col.set_lens("c3_lens", 0.5)
+    s = col.acquire(binning=16)
+    img = twin.acquisition.acquire_camera_image(CameraType.BM_CETA, 256, 0.01)
+    assert s["image"].shape == img.data.shape == (256, 256)
+    assert abs(img.metadata.binary_result.pixel_size.x - s["pixel_size_m"]) < 1e-12
+    col.stop()

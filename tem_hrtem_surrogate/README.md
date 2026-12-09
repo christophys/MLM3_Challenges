@@ -39,7 +39,17 @@ def enhance(image: np.ndarray, meta: dict) -> np.ndarray:
   P segregation. **A model that covers only some of them scores lower:** every specimen counts with the same weight,
   and one that is not handled scores 0. A model can declare its coverage with `SUPPORTED_SAMPLES = [...]`.
 
-**Score** (`python -m mlm3.hrtem your_solution.py`):
+**Option A (default) and option B (backup).** The pairs come from an object called `twin` with one call,
+`twin.make_pair(sample, x_nm, y_nm, dose, seed)`:
+
+* **option A**, `hrtem.source()` with EDMORE's TEM twin running (AutoScript, port 7524): the twin's camera images at
+  530 000× (0.5 s) and 660 000× (10 s, nearly noise-free), at Scherzer focus, normalised to vacuum = 1 where the
+  field has vacuum (`meta["normalised"]`). They carry what the real Titan adds: the projector rotation between the
+  two magnifications, the BM-Ceta camera and the twin's alignment. The atomic level needs 4-6 GB in the twin.
+* **option B**, `hrtem.source(prefer="harness")`, or automatically when no twin answers: the same multiscale engine
+  in-process, noise-free target, no camera, no projector rotation.
+
+**Score** (`python -m mlm3.hrtem your_solution.py`, option A by default, `--backend harness` for option B):
 * **Resolution.** The Fourier ring correlation (FRC) of the prediction with the noise-free atomic image is
   computed, and the resolution is the first spatial frequency where the FRC (3-ring running mean) falls below 0.5.
 * **Improvement.** It is measured against the input upsampled to the target grid (cubic, `hrtem.baseline`), as a
@@ -53,8 +63,8 @@ def enhance(image: np.ndarray, meta: dict) -> np.ndarray:
   multislice time.
 
 **Files:**
-* [example.ipynb](example.ipynb): input/target pairs, the FRC, the scoring, and the same pair from the running twin
-  through AutoScript (two magnifications, specimen positions).
+* [example.ipynb](example.ipynb): an input/target pair, the FRC, the scoring, on option A (the TEM twin, default)
+  or option B (in-process) with the same calls.
 * [make_training_set.ipynb](make_training_set.ipynb) generates a training set of input/target pairs. It covers all
   17 examples, several specimen seeds and positions, defocus, tilt and dose, and writes them as NeXus NXem files with
   the sample type and imaging conditions in the metadata, ready for upload to NOMAD. The pre-computed set goes to
@@ -67,11 +77,11 @@ python -m mlm3.hrtem tem_hrtem_surrogate/baseline_solution.py --positions 1 --sa
 python -m mlm3.hrtem my_solution.py --seed 2026 --positions 2 --out result.json                            # all 17
 ```
 
-**Training data.** `hrtem.make_pair(sample, x_nm, y_nm, dose, seed)` gives input, clean input, metadata and target
-for any position, and `hrtem.image(sample, x, y, mag)` gives any magnification. It uses the twin's own engine
-in-process, at 300 kV with Scherzer focus and no projector rotation; a pair takes 6-45 s. The running twin
-(notebook, Part B) adds what a real session has: the projector rotation between magnifications, the camera, the
-alignment state and drift. A model that also handles those is welcome.
+**Training data.** `twin.make_pair(sample, x_nm, y_nm, dose, seed)` gives input, metadata and target for any
+position, on either option. Option B (`hrtem.make_pair`, `hrtem.image(sample, x, y, mag)` for any magnification) uses
+the twin's engine in-process, at 300 kV with Scherzer focus and no projector rotation; a pair takes 6-45 s. Option A
+adds what a real session has: the projector rotation between magnifications, the camera and the alignment state. A
+model that also handles those is welcome.
 
 ## Setting up
 

@@ -30,8 +30,6 @@ import numpy as np
 
 from pathlib import Path
 
-from .column import probe_diameters
-from .microscope import GeminiSEM
 
 S1_TASKS = {
     "S1-a": dict(eht_kv=15.0, target_nm=2.0, store=0),
@@ -47,53 +45,68 @@ S2_TASKS = {
 }
 
 
-def score_s1(sem: GeminiSEM, shot: dict, task: str, allow=False) -> dict:
-    """Score the last acquisition of ``sem`` (``shot`` is what ``acquire`` returned) for an S1 task."""
+def _session(x):
+    if not hasattr(x, "twin"):
+        raise TypeError("score a Session (mlm3.sem.Session): option A (EDMORE twin) or option B (harness)")
+    return x
+
+
+def _need_practice(session, allow):
+    if session.seed >= 1000 and not allow:
+        raise PermissionError("practice seeds only (the organisers score the secret seeds)")
+
+
+def score_s1(session, task: str = None, allow=False) -> dict:
+    """Score the last grabbed frame of the session for an S1 task (either backend): probe d50 at the specimen
+    (defocus and astigmatism included) <= target, pixel between target / 3 and target / 2, gold / carbon CNR >= 5."""
+    from .api import last_truth
+    S = _session(session)
+    _need_practice(S, allow)
+    task = task or S.task
     T = S1_TASKS[task]
-    L = sem.truth(allow=allow)["last"]
-    res = L["probe_d50_nm_median"]
-    px = shot["pixel_size_nm"]
-    clean, mat = np.asarray(L["clean"]), L["material"]
-    au, c = clean[mat == 2], clean[mat == 0]
-    cnr = (au.mean() - c.mean()) / math.sqrt(max(c.mean(), 1e-9)) if len(au) and len(c) else 0.0
+    L = last_truth(S.twin, ("material", "clean"))
+    names = list(L.get("materials", []))
+    gold = names.index("Au") if "Au" in names else 2
+    carb = names.index("C") if "C" in names else 0
+    res = float(L["probe_d50_m"]) * 1e9
+    px = float(L["pixel_size_m"]) * 1e9
+    clean, mat = np.asarray(L["clean"], float), np.asarray(L["material"])
+    au, c = clean[mat == gold], clean[mat == carb]
+    cnr = float((au.mean() - c.mean()) / math.sqrt(max(c.mean(), 1e-9))) if len(au) and len(c) else 0.0
     ok = dict(resolution=res <= T["target_nm"], sampling=T["target_nm"] / 3 <= px <= T["target_nm"] / 2,
-              dose=cnr >= 5.0, eht=abs(shot["eht_kv"] - T["eht_kv"]) < 1e-6)
+              dose=cnr >= 5.0, eht=abs(float(L.get("eht_kv", 0.0)) - T["eht_kv"]) < 1e-3)
     passed = all(ok.values())
-    return dict(task=task, passed=passed, checks=ok, resolution_nm=res, pixel_nm=px, cnr=cnr,
-                dose_e_per_nm2=shot["dose_e_per_nm2"], time_s=sem.clock_s,
-                score=(1 / (1 + sem.clock_s / 60.0)) if passed else 0.0)
+    t = S.clock_s
+    return dict(task=task, backend=S.backend, passed=passed, checks=ok, resolution_nm=res, pixel_nm=px, cnr=cnr,
+                time_s=t, score=(1 / (1 + t / 60.0)) if passed else 0.0)
 
 
-def s2_truth_heights(sem: GeminiSEM, task: str):
-    """Height (um) of every pixel of the task field at the present stage x, y (organisers / practice)."""
+def score_s2(session, height_um: np.ndarray, focus_wd_mm: np.ndarray, task: str = None, allow=False) -> dict:
+    """Score a height map (um, one value per pixel of the last grabbed frame, the task field) and the WD (mm, as
+    SmartSEM reports it) at which each pixel of the delivered image was recorded (either backend). A pixel is in
+    focus if the probe d50 at its defocus (reported WD + the hidden read-back offset - the surface) is <= target."""
+    from .api import last_truth
+    S = _session(session)
+    _need_practice(S, allow)
+    task = task or S.task
     T = S2_TASKS[task]
-    w, h = [(1024, 768), (512, 384), (2048, 1536), (3072, 2304), (4096, 3072)][T["store"]]
-    px_um = 1003.4e-3 / T["mag"] / w * 1e6
-    xc = (sem.stage["x_mm"] - sem._specimen_origin[0]) * 1e3
-    yc = (sem.stage["y_mm"] - sem._specimen_origin[1]) * 1e3
-    return sem.specimen.render(xc, yc, px_um, w, h)["h"], px_um
-
-
-def score_s2(sem: GeminiSEM, height_um: np.ndarray, focus_wd_mm: np.ndarray, task: str, allow=False) -> dict:
-    """Score a height map (um, one value per pixel of the task field) and the WD (mm, as SmartSEM reports it)
-    at which each pixel of the delivered image was recorded."""
-    if sem.seed >= 1000 and not allow:
-        raise PermissionError("practice seeds only")
-    T = S2_TASKS[task]
-    h_true, px_um = s2_truth_heights(sem, task)
-    err = np.asarray(height_um, float) - h_true
-    err -= np.nanmean(err)                                   # an overall height offset is not scored
+    L = last_truth(S.twin, ("wd_true_m",))
+    wd_true = np.asarray(L["wd_true_m"], float)                   # m, true WD of every pixel's surface
+    h_true = -wd_true * 1e6                                        # um, up to an offset
+    hp = np.asarray(height_um, float)
+    if hp.shape != h_true.shape:
+        raise ValueError("height map %s, last grabbed frame %s: grab the task field last" % (hp.shape, h_true.shape))
+    err = hp - h_true
+    err -= np.nanmean(err)                                         # an overall height offset is not scored
     rms_nm = float(np.sqrt(np.nanmean(err ** 2)) * 1e3)
-    # defocus of every pixel when it was recorded: (reported WD + hidden offset) - surface WD
-    surf_wd = sem.stage_wd_mm() - h_true * 1e-3
-    dfoc_m = (np.asarray(focus_wd_mm, float) + sem._focus_offset_mm - surf_wd) * 1e-3
-    p = sem._probe()
-    grid = np.linspace(np.nanmin(dfoc_m), np.nanmax(dfoc_m), 25)
-    d = np.array([probe_diameters(p, g, sem._astig_m())["d50_m"] * 1e9 for g in grid])
-    d_px = np.interp(dfoc_m, grid, d)
+    dfoc = np.asarray(focus_wd_mm, float) * 1e-3 + float(L.get("wd_offset_m", 0.0)) - wd_true
+    grid = np.linspace(np.nanmin(dfoc), np.nanmax(dfoc), 25)
+    d = np.array(S.twin.TwinProbe(list(grid))["d50_m"]) * 1e9
+    d_px = np.interp(dfoc, grid, d)
     frac = float(np.mean(d_px <= T["target_nm"]))
-    score = frac / (1 + rms_nm / 100.0) / (1 + sem.clock_s / 600.0)
-    return dict(task=task, in_focus_fraction=frac, height_rms_nm=rms_nm, time_s=sem.clock_s, score=score)
+    t = S.clock_s
+    return dict(task=task, backend=S.backend, in_focus_fraction=frac, height_rms_nm=rms_nm, time_s=t,
+                score=frac / (1 + rms_nm / 100.0) / (1 + t / 600.0))
 
 
 # ===================================================================================== S3: 3-D model
@@ -107,39 +120,43 @@ S3_TASKS = {
 _TRUTH_CACHE = Path.home() / ".cache" / "mlm3_s3_truth"
 
 
-def s3_truth(sem: GeminiSEM, task: str, allow=False):
+def s3_truth(session, task: str = None, allow=False):
     """True surface of the task's region (points and normals, um, in the region's frame: x, y from its centre, z from
-    the stub surface), as seen from tilts 0, 30, 60 deg and 8 rotations. Practice seeds; cached on disk."""
-    if sem.seed >= 1000 and not allow:
-        raise PermissionError("practice seeds only")
+    the stub surface), as seen from tilts 0, 30, 60 deg and 8 rotations. Practice seeds; cached on disk. The same on
+    both backends: it depends on the specimen, the seed and the region only."""
+    S = _session(session)
+    _need_practice(S, allow)
+    task = task or S.task
     T = S3_TASKS[task]
     from .. import edmore
     edmore.setup()
     from sem_twin import scene3d
-    kind = sem.specimen.kind
-    f = _TRUTH_CACHE / ("%s_%s_%d.npz" % (task, kind, sem.seed))
+    kind = S.specimen
+    f = _TRUTH_CACHE / ("%s_%s_%d_%.1f_%.1f.npz" % (task, kind, S.seed, S.roi_um[0], S.roi_um[1]))
     if f.is_file():
         d = np.load(f)
         return d["p"], d["n"]
     cx, cy = scene3d.STUBS3D[kind][0] * 1e6, scene3d.STUBS3D[kind][1] * 1e6
-    roi = sem.roi_um
+    roi = S.roi_um
     centre = (cx + roi[0] * 1e3, cy + roi[1] * 1e3)
     half = T["roi_um"] * 1e3 / 2
-    P, N = scene3d.truth_points(kind, sem.seed, centre, half, spacing_nm=T["tau_nm"] / 2)
+    P, N = scene3d.truth_points(kind, S.seed, centre, half, spacing_nm=T["tau_nm"] / 2)
     p = np.column_stack([(P[:, 0] - centre[0]) * 1e-3, (P[:, 1] - centre[1]) * 1e-3, P[:, 2] * 1e-3])
     _TRUTH_CACHE.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(f, p=p.astype(np.float32), n=N.astype(np.float32))
     return p, N
 
 
-def score_s3(sem: GeminiSEM, model_path, task: str, allow=False, n_samples=200_000) -> dict:
-    """Score a 3-D model (PLY / OBJ / STL, um, region frame) of the task's region."""
+def score_s3(session, model_path, task: str = None, allow=False, n_samples=200_000) -> dict:
+    """Score a 3-D model (PLY / OBJ / STL, um, region frame) of the task's region (either backend)."""
     from scipy.spatial import cKDTree
     from .. import edmore
     edmore.setup()
     from sem_twin import scene3d
+    S = _session(session)
+    task = task or S.task
     T = S3_TASKS[task]
-    gt, _ = s3_truth(sem, task, allow=allow)
+    gt, _ = s3_truth(S, task, allow=allow)
     V, F = scene3d.load_mesh(model_path)
     rec = scene3d.sample_surface(np.asarray(V, float), F, n_samples)
     tau = T["tau_nm"] * 1e-3
@@ -163,18 +180,21 @@ def score_s3(sem: GeminiSEM, model_path, task: str, allow=False, n_samples=200_0
     r = rec + shift
     r = r[(np.abs(r[:, 0]) <= half) & (np.abs(r[:, 1]) <= half)]
     if len(r) == 0:
-        return dict(task=task, f_score=0.0, precision=0.0, recall=0.0, time_s=sem.clock_s, score=0.0)
+        return dict(task=task, backend=S.backend, f_score=0.0, precision=0.0, recall=0.0, time_s=S.clock_s, score=0.0)
     d_rg, _ = tree.query(r)
     d_gr, _ = cKDTree(r).query(gt)
     P = float(np.mean(d_rg < tau)); R = float(np.mean(d_gr < tau))
     Fs = 2 * P * R / (P + R) if P + R > 0 else 0.0
-    return dict(task=task, f_score=Fs, precision=P, recall=R, tau_nm=T["tau_nm"],
+    t = S.clock_s
+    return dict(task=task, backend=S.backend, f_score=Fs, precision=P, recall=R, tau_nm=T["tau_nm"],
                 chamfer_nm=float(0.5 * (np.mean(d_rg) + np.mean(d_gr)) * 1e3), offset_um=list(-shift),
-                time_s=sem.clock_s, score=Fs / (1 + sem.clock_s / 1800.0))
+                time_s=t, score=Fs / (1 + t / 1800.0))
 
 
-def heightmap_mesh(height_um, pixel_um, path, x0_um=0.0, y0_um=0.0):
-    """Write a height map (rows towards -y, as the images) as a triangle mesh (PLY, um, centred on the field)."""
+def heightmap_mesh(height_um, pixel_um, path, x0_um=0.0, y0_um=0.0, angle_deg=0.0):
+    """Write a height map (rows towards -y, as the images) as a triangle mesh (PLY, um, centred on the field).
+    ``angle_deg``: image axes to stage axes (``mlm3.sem.api.image_angle_deg(twin)``), so that the mesh is in the
+    stage frame the score uses."""
     from .. import edmore
     edmore.setup()
     from sem_twin import scene3d
@@ -183,6 +203,9 @@ def heightmap_mesh(height_um, pixel_um, path, x0_um=0.0, y0_um=0.0):
     xx = (np.arange(W) - W / 2 + 0.5) * pixel_um + x0_um
     yy = (H / 2 - np.arange(H) - 0.5) * pixel_um + y0_um
     X, Y = np.meshgrid(xx, yy)
+    if angle_deg:
+        c, s_ = math.cos(math.radians(angle_deg)), math.sin(math.radians(angle_deg))
+        X, Y = c * X - s_ * Y, s_ * X + c * Y
     V = np.column_stack([X.ravel(), Y.ravel(), h.ravel()])
     idx = np.arange(H * W).reshape(H, W)
     a, b, c, d = idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel(), idx[1:, :-1].ravel(), idx[1:, 1:].ravel()

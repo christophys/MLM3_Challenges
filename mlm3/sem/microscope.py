@@ -46,6 +46,9 @@ SEMCAL = dict(
     dwd_dz=-1.09941, z_top_mm=47.3248, stage_xy_mm=(0.0, 130.0), stage_z_mm=(0.0, 41.9175),
     stage_speed_mm_s=7.9308, stage_move_fixed_s=0.970022, kv_change_s=3.736,
     stage_t_deg=(-4.0, 70.0), stage_speed_deg_s=6.0,              # GeminiSEM 500 stage tilt range and speed
+    # scan geometry (calibration response.scan): the image is turned against the stage axes by -(sign x scan rotation
+    # + offset); a stage rotation R turns the specimen by stage_r_sign x R (as on the twin)
+    scan_rotation_sign=-1.0, stage_r_sign=-1.0, scan_offset_deg=170.716,
     stig_um_per_pct=[[-0.541286, -0.762602], [0.787477, -0.490807]], stig_residual_um=[0.327712, 0.85056],
     drift_random_nm_s=8.23478, drift_steady_nm_s=[-0.192449, -0.225809],
 )
@@ -71,12 +74,17 @@ class GeminiSEM:
         self._bsd_offset = r.uniform(0.0, 0.02, 4)
         self._drift_on = drift
         self._drift_v = np.array(SEMCAL["drift_steady_nm_s"]) + r.normal(0, 0.3, 2)
-        self._specimen_origin = (65.0 + r.uniform(-1, 1), 65.0 + r.uniform(-1, 1))   # stage mm of specimen (0, 0)
         self.roi_um = None                                         # S3: region of interest (specimen um), from the task
         if str(task).startswith("S3-"):
             from .score import S3_TASKS
             T = S3_TASKS[task]
             self.specimen = Specimen(specimen or T["specimen"], seed)
+        from .specimen import TWIN_STUBS
+        if self.specimen.kind in TWIN_STUBS:                    # the twin's holder: the stub centre is the origin
+            self._specimen_origin = tuple(float(v) for v in TWIN_STUBS[self.specimen.kind])
+        else:
+            self._specimen_origin = (65.0 + r.uniform(-1, 1), 65.0 + r.uniform(-1, 1))   # stage mm of specimen (0, 0)
+        if str(task).startswith("S3-"):
             a = r.uniform(0, 2 * np.pi); d = 1000.0 * math.sqrt(r.uniform(0.04, 1.0))     # 0.2-1 mm from the centre
             self.roi_um = (d * math.cos(a), d * math.sin(a))
         # state
@@ -90,6 +98,8 @@ class GeminiSEM:
                           z_mm=SEMCAL["z_top_mm"] - 5.0 / -SEMCAL["dwd_dz"], t_deg=0.0, r_deg=0.0)
         self.store, self.mag, self.scan_rate, self.line_avg = 0, 20000.0, 5, 1
         self.detector = "InLens"
+        self.absd_segment = "A+B+C+D"                               # for the SmartSEM front end (mlm3.sem.api)
+        self.scanrot_deg, self.scanrot_on = 0.0, False              # SmartSEM AP_SCANROTATION, DP_SCAN_ROT
         self.clock_s, self.dose_e = 0.0, 0.0
         self.log = []
         self._last = None
@@ -102,6 +112,11 @@ class GeminiSEM:
         """Working distance the probe is focused at (true)."""
         p = self.col.probe(self.eht_kv, self.cond, self.aperture, self.high_current, 5.0)
         return 5.0 + (self.obj - 1.0) * p["dz_dexc"] * 1e3 + self._focus_offset_mm
+
+    def scan_phi(self):
+        """Angle (rad) of the image axes against the stage axes, as on the twin (calibrated offset + scan rotation)."""
+        rot = SEMCAL["scan_rotation_sign"] * (self.scanrot_deg if self.scanrot_on else 0.0)
+        return -math.radians(rot + SEMCAL["scan_offset_deg"])
 
     def stage_wd_mm(self):
         """Working distance of the stage plane (height 0 of the specimen)."""
@@ -241,7 +256,7 @@ class GeminiSEM:
         f = min(px_um, max(d0 / 2.5, px_um / 6))
         s = max(1, int(round(px_um / f)))
         from .specimen import STUBS_3D
-        if self.specimen.kind in STUBS_3D or self.stage["t_deg"] or self.stage["r_deg"]:
+        if self.specimen.kind in STUBS_3D or self.stage["t_deg"] or self.stage["r_deg"] or self.detector == "aBSD":
             s = min(s, 2)                                   # beam cast through a 3-D scene: at most 2 x 2 rays per pixel
         while max(W, H) * s > MAX_FINE and s > 1:
             s -= 1
@@ -262,7 +277,8 @@ class GeminiSEM:
         nxf, nyf = W * s + 2 * mpx, H * s + 2 * mpx
         self.specimen.kv = self.eht_kv
         self.specimen.detail_nm = px_um * 1e3
-        maps = self.specimen.render(xc, yc, f, nxf, nyf, self.stage["t_deg"], self.stage["r_deg"])
+        maps = self.specimen.render(xc, yc, f, nxf, nyf, self.stage["t_deg"], SEMCAL["stage_r_sign"] * self.stage["r_deg"],
+                                    scan_phi=self.scan_phi(), force3d=self.detector == "aBSD")
         # defocus of every grid point (m): focus WD minus surface WD
         wd_surf_mm = self.stage_wd_mm() - maps["h"] * 1e-3
         dfoc = (self.wd_focus_mm() - wd_surf_mm) * 1e-3

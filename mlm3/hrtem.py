@@ -93,6 +93,107 @@ def make_pair(sample, x_nm, y_nm, dose=DOSE, seed=0, input_mag=INPUT_MAG, target
             "seconds": {"input": a["seconds"], "target": b["seconds"]}}
 
 
+# ---------------------------------------------------------------------------------------------- option A / option B
+class LocalSource:
+    """Option B (backup): input/target pairs from the twin's multiscale engine in-process (no server), each in its
+    own process (``isolated``) so that the memory of the atomic level is handed back."""
+
+    backend = "harness"
+
+    def make_pair(self, sample, x_nm, y_nm, dose=DOSE, seed=0, isolate=True):
+        if isolate:
+            return isolated("make_pair", sample, x_nm, y_nm, dose=dose, seed=seed)
+        return make_pair(sample, x_nm, y_nm, dose=dose, seed=seed)
+
+
+class TwinSource:
+    """Option A (default): the same pairs from EDMORE's running TEM twin through AutoScript (port 7524): the twin's
+    camera images at INPUT_MAG (short exposure) and TARGET_MAG (long exposure, nearly noise-free), at Scherzer
+    focus, the specimen and stage position of the case. The images are normalised to vacuum = 1 where the field has
+    vacuum (else to the field's median; meta "normalised"). The twin adds what the real Titan has: the projector
+    rotation between the two magnifications, the BM-Ceta camera and its own alignment; a solution that is to work on
+    the real microscope has to cope with them."""
+
+    backend = "edmore"
+    INPUT_EXPOSURE_S, TARGET_EXPOSURE_S = 0.5, 10.0                  # the BM-Ceta allows 1 ms - 10 s
+
+    def __init__(self, host="127.0.0.1", port=7524):
+        from autoscript_tem_microscope_client import TemMicroscopeClient
+        self.m = TemMicroscopeClient()
+        self.m.connect(host, port)
+        self.cfg = self.m.service.autoscript.server.configuration
+        self._ready = False
+        self._sample = None
+
+    def _prepare(self):
+        m, cfg = self.m, self.cfg
+        cfg.get_value("twin.holder=in")
+        t0 = time.time()
+        while m.vacuum.state != "Ready" and time.time() - t0 < 180:
+            time.sleep(2)
+        m.vacuum.column_valves.open()
+        m.optics.unblank()
+        cfg.get_value('twin.state={"drift": false}')
+        self._ready = True
+
+    def _shot(self, mag, exposure):
+        from autoscript_tem_microscope_client.enumerations import CameraType
+        m = self.m
+        mags = list(m.optics.magnification.available_values)
+        m.optics.magnification.value = next(v for v in mags if v.nominal == mag)
+        t0 = time.time()
+        img = m.acquisition.acquire_camera_image(CameraType.BM_CETA, N, exposure).data.astype(np.float64)
+        dt = time.time() - t0
+        tr = json.loads(self.cfg.get_value("twin.mtruth"))
+        last = tr.get("last") or {}
+        norm = "median"
+        level = float(np.median(img))
+        if tr.get("labels"):
+            import base64
+            n = int(tr["n"])
+            lab = np.frombuffer(base64.b64decode(tr["labels"]), np.uint8).reshape(n, n)
+            if (lab == 0).mean() > 0.02:
+                from scipy import ndimage
+                vac = ndimage.zoom((lab == 0).astype(float), img.shape[0] / n, order=0) > 0.5
+                level, norm = float(np.median(img[vac])), "vacuum"
+        return (img / max(level, 1e-9)).astype(np.float32), last, dt, norm
+
+    def make_pair(self, sample, x_nm, y_nm, dose=DOSE, seed=0):
+        from autoscript_tem_microscope_client.structures import StagePosition
+        if not self._ready:
+            self._prepare()
+        if sample != self._sample:
+            self.cfg.get_value("twin.msample=" + sample)
+            self._sample = sample
+        m = self.m
+        m.specimen.stage.absolute_move(StagePosition(x=x_nm * 1e-9, y=y_nm * 1e-9))
+        m.optics.focusing.tem.defocus = -58e-9                               # Scherzer focus at 300 kV, Cs 1.2 mm
+        a, la, ta, na = self._shot(INPUT_MAG, self.INPUT_EXPOSURE_S)
+        b, lb, tb, nb = self._shot(TARGET_MAG, self.TARGET_EXPOSURE_S)
+        px_a = float(la.get("field_nm", FIELD_NM[INPUT_MAG])) / N
+        px_b = float(lb.get("field_nm", FIELD_NM[TARGET_MAG])) / N
+        meta = dict(sample=sample, x_nm=x_nm, y_nm=y_nm, kv=KV, cs_mm=CS_MM, defocus_nm=-58.0, alpha_mrad=ALPHA_MRAD,
+                    cc_mm=CC_MM, dE_eV=DE_EV, dose_e_per_A2=None, exposure_s=self.INPUT_EXPOSURE_S,
+                    mag=INPUT_MAG, field_nm=px_a * N, px_nm=px_a, lod=la.get("lod"), target_mag=TARGET_MAG,
+                    target_field_nm=px_b * N, target_px_nm=px_b, target_n=N, source="twin", normalised=na)
+        return {"input": a, "input_clean": None, "input_meta": meta, "target": b, "target_lod": lb.get("lod"),
+                "seconds": {"input": ta, "target": tb}}
+
+
+def source(prefer="edmore", host="127.0.0.1", port=7524):
+    """Option A (the TEM twin in EDMORE) if it answers, else option B (in-process); both have make_pair(...)."""
+    if prefer == "edmore":
+        try:
+            s = TwinSource(host, port)
+            print("option A: the TEM twin in EDMORE (AutoScript on port %d)" % port)
+            return s
+        except Exception as ex:
+            print("no TEM twin on port %d (%s): option B, the multiscale engine in-process, with the same calls" % (port, ex))
+    else:
+        print("option B: the multiscale engine in-process")
+    return LocalSource()
+
+
 def _call(name, args, kwargs):
     return globals()[name](*args, **kwargs)
 
@@ -205,15 +306,19 @@ def load_solution(path):
     return mod
 
 
-def evaluate(enhance, seed=2026, samples=None, n_positions=2, log=print, supports=None):
+def evaluate(enhance, seed=2026, samples=None, n_positions=2, log=print, supports=None, twin=None):
     """Score a solution: enhance(image, meta) -> (target_n × target_n) array, or None for a specimen it skips.
+    ``twin``: where the pairs come from, ``source()`` (option A, the TEM twin, or option B, in-process); default
+    in-process (the reproducible scoring).
 
     Every one of the 17 example specimens counts; those not in `samples` (to speed up practice runs) score 0."""
     cases = test_set(seed, samples, n_positions)
+    pair_of = (lambda s, x, y, nseed: twin.make_pair(s, x, y, seed=nseed)) if twin is not None else \
+        (lambda s, x, y, nseed: make_pair(s, x, y, seed=nseed))
     per_sample = {s: [] for s in SAMPLES}
     rows = []
     for s, x, y, nseed in cases:
-        pair = make_pair(s, x, y, seed=nseed)
+        pair = pair_of(s, x, y, nseed)
         if pair["target_lod"] != "atomic":
             log("%s (%.0f, %.0f): target not at atomic level (%s); skipped" % (s, x, y, pair["target_lod"]))
             continue
@@ -257,9 +362,15 @@ def main(argv=None):
     ap.add_argument("--positions", type=int, default=2, help="positions per specimen")
     ap.add_argument("--samples", nargs="*", help="only these specimens (practice; the others score 0)")
     ap.add_argument("--out", help="write the result as JSON")
+    ap.add_argument("--backend", choices=["edmore", "harness"], default="edmore",
+                    help="edmore (option A: pairs from the running TEM twin; without one, option B) or harness "
+                         "(option B: in-process)")
     a = ap.parse_args(argv)
     mod = load_solution(a.solution)
-    res = evaluate(mod.enhance, a.seed, a.samples, a.positions, supports=getattr(mod, "SUPPORTED_SAMPLES", None))
+    tw = source(prefer=a.backend)
+    res = evaluate(mod.enhance, a.seed, a.samples, a.positions, supports=getattr(mod, "SUPPORTED_SAMPLES", None),
+                   twin=tw if tw.backend == "edmore" else None)
+    res["backend"] = tw.backend
     print("\nscore %.4f  (%d of %d specimens covered)" % (res["score"], res["covered"], len(SAMPLES)))
     if a.out:
         Path(a.out).write_text(json.dumps(res, indent=1, default=float))

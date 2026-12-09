@@ -106,47 +106,40 @@ for e in (0.95, 1.0, 1.05):
 col.reset()
 """
 
-TEM_TWIN = r"""
-from autoscript_tem_microscope_client import TemMicroscopeClient
+TEM_TWIN_OPERATOR = r"""
 from autoscript_tem_microscope_client.structures import StagePosition
 from autoscript_tem_microscope_client.enumerations import CameraType
-
-try:
-    m = TemMicroscopeClient(); m.connect("127.0.0.1", 7524)
-    cfg = m.service.autoscript.server.configuration
-    print(m.service.system.name, "-", json.loads(cfg.get_value("twin.instrument")).get("name"))
-except Exception as ex:
-    m = None
-    print("No TEM twin on port 7524 (start EDMORE, or python -m tem_twin3 --headless):", ex)
-"""
-
-TEM_TWIN_START = r"""
-if m is not None:
-    cfg.get_value("twin.holder=in")                            # specimen holder through the airlock
+OPERATOR = backend_of(twin) == "edmore"           # the operator controls exist on the TEM twin only (option A)
+if OPERATOR:
+    col.stop()                                    # free lens control off: the twin's own optics again
+    cfg = twin.service.autoscript.server.configuration
+    cfg.get_value("twin.holder=in")               # specimen holder through the airlock
     t0 = time.time()
-    while m.vacuum.state != "Ready" and time.time() - t0 < 180:
+    while twin.vacuum.state != "Ready" and time.time() - t0 < 180:
         time.sleep(2)
-    m.vacuum.column_valves.open()
-    m.optics.unblank()
+    twin.vacuum.column_valves.open()
+    twin.optics.unblank()
     cfg.get_value('twin.state={"drift": false}')
-    print("vacuum", m.vacuum.state, "| examples:", ", ".join(json.loads(cfg.get_value("twin.mexamples"))))
+    print("vacuum", twin.vacuum.state, "| examples:", ", ".join(json.loads(cfg.get_value("twin.mexamples"))))
+else:
+    print("option B: the operator controls need the TEM twin in EDMORE (option A); skipped")
 """
 
 TEM_TWIN_SAMPLE = r"""
-if m is not None:
+if OPERATOR:
     # the default specimen: Au nanoparticles on holey carbon (another one: cfg.get_value("twin.msample=<name>"))
     cfg.get_value("twin.sample=default")
-    m.specimen.stage.absolute_move(StagePosition(x=0.5e-6, y=-0.3e-6))     # metres
-    mags = list(m.optics.magnification.available_values)
+    twin.specimen.stage.absolute_move(StagePosition(x=0.5e-6, y=-0.3e-6))     # metres
+    mags = list(twin.optics.magnification.available_values)
     images = {}
     for nominal, intensity, defocus in ((20000, 0.75, 0.0), (1050000, 0.50, -60e-9)):
-        m.optics.magnification.value = next(x for x in mags if x.nominal == nominal)
-        m.optics.intensity = intensity                          # C2 excitation: spread or condense the beam
-        m.optics.focusing.tem.defocus = defocus                 # about Scherzer focus at high magnification
+        twin.optics.magnification.value = next(x for x in mags if x.nominal == nominal)
+        twin.optics.intensity = intensity                          # C2 excitation: spread or condense the beam
+        twin.optics.focusing.tem.defocus = defocus                 # about Scherzer focus at high magnification
         t0 = time.time()
-        img = m.acquisition.acquire_camera_image(CameraType.BM_CETA, 1024, 0.2)
-        images[m.optics.magnification.value.label] = img.data
-        print("%-18s 1024 px image in %.1f s" % (m.optics.magnification.value.label, time.time() - t0))
+        img = twin.acquisition.acquire_camera_image(CameraType.BM_CETA, 1024, 0.2)
+        images[twin.optics.magnification.value.label] = img.data
+        print("%-18s 1024 px image in %.1f s" % (twin.optics.magnification.value.label, time.time() - t0))
     fig, ax = plt.subplots(1, 2, figsize=(10, 5))
     for a, (k, v) in zip(ax, images.items()):
         lo, hi = np.percentile(v, [1, 99]); a.imshow(v, cmap="gray", vmin=lo, vmax=hi); a.set_title("TEM twin, " + k); a.axis("off")
@@ -154,7 +147,7 @@ if m is not None:
 """
 
 TEM_TWIN_FULLSIM = r"""
-if m is not None:
+if OPERATOR:
     print(cfg.get_value("twin.fullsim?"))
     t0 = time.time()
     r = json.loads(cfg.get_value("twin.fullsim=tem,512"))        # takes minutes, not seconds
@@ -173,19 +166,31 @@ def titan_notebook(level):
         ("md", f"""
 # Titan column, level {level[1]}: example
 
-Hidden at this level: {hidden}. This notebook shows the two ways to drive the microscope that the challenge offers.
+Hidden at this level: {hidden}.
 
-**Part A, the column oracle (free lens control):** set lens excitations and deflector currents one by one, take the
-calibration specimen in or out, and record camera images; measure magnification and image rotation from the grating.
-Your solution may use only these calls.
+**Option A (default): the TEM twin in EDMORE.** Start it first: EDMORE app → TEM card → Open twin, or
+`python -m tem_twin3 --headless` in EDMORE's `vendor/talos-twin` (AutoScript on port 7524). **Option B (backup):
+the same hidden column in-process** (no server): set `BACKEND = "harness"`, or leave `"edmore"`: without a running
+twin the notebook falls back to option B by itself.
 
-**Part B, the TEM twin in EDMORE (operator controls):** choose a specimen and a stage position, go to high
-magnification, record images with the twin's fast model, and run a full simulation (emtwin ray tracing + abTEM
-multislice), with the computation time it costs.
+Both are an object called `twin` that answers the **same AutoScript calls**: free lens control through the twin's
+configuration key (`twin.service.autoscript.server.configuration.get_value('twin.column=...')`) and camera images
+with `twin.acquisition.acquire_camera_image(...)`. `col = ColumnControl(twin)` wraps the `twin.column` calls
+(`col.set_lens`, `col.acquire`, ...); every cell of Part A runs unchanged on either option.
+
+**Part A, free lens control:** set lens excitations and deflector currents one by one, take the calibration
+specimen in or out, and record camera images; measure magnification and image rotation from the grating. Your
+solution may use only these calls.
+
+**Part B, operator controls (option A only):** choose a specimen and a stage position, go to high magnification,
+record images with the twin's fast model, and run a full simulation (emtwin ray tracing + abTEM multislice), with
+the computation time it costs.
 """),
         ("code", SETUP + f"""
-from mlm3.column_oracle import ColumnOracle
-col = ColumnOracle("{level}", seed=3)                 # or: from mlm3.column_oracle.client import ColumnClient; col = ColumnClient()
+from mlm3.column_oracle.twin import open_titan, ColumnControl, backend_of
+BACKEND = "edmore"                                  # option A: the TEM twin in EDMORE; option B: "harness"
+twin = open_titan("{level}", seed=3, prefer=BACKEND)  # free lens control of the hidden column, level {level}, seed 3
+col = ColumnControl(twin)                           # the twin.column calls, wrapped (the same on both options)
 print("hidden:", json.dumps(col.hidden_parameters()))
 """),
         ("md", "## Part A: the column, element by element\n\nThe public design: every element and its nominal position. "
@@ -209,14 +214,29 @@ print("state:", json.dumps(col.state()["lens"]))
         ("md", "A measurement from the images: the grating period gives the magnification (463 nm on the specimen), "
                "its direction the image rotation (modulo 90°)."),
         ("code", GRATING),
-        ("md", """
-## Part B: the TEM twin in EDMORE
+        ("md", f"""
+## Submission
 
-Connect to the twin's AutoScript port (start EDMORE first, or run `python -m tem_twin3 --headless` in EDMORE's
-`vendor/talos-twin`). These cells are skipped when no twin is running.
+Estimate every hidden parameter with an uncertainty, say which are identifiable, and score on practice seeds
+(`python -m mlm3.column_oracle.score submission.json`). The nominal design as a baseline:
 """),
-        ("code", TEM_TWIN),
-        ("code", TEM_TWIN_START),
+        ("code", f"""
+from mlm3.column_oracle.score import score, prior_sigma
+truth = col.truth()                                   # practice seeds only
+nom = col.public_nominal                              # the public design
+baseline = {{"level": "{level}", "seed": 3, "estimates": {{
+    n: {{k: [nom[n].get(k, 1.0 if k == "gain" else 0.0), prior_sigma(k, nom[n])] for k in d}}
+    for n, d in truth.items()}}}}
+r = score(baseline, truth, nom)
+print("nominal design: score %.3f (accuracy %.3f, interval %.3f)" % (r["total"], r["accuracy"], r["interval"]))
+"""),
+        ("md", """
+## Part B: operator controls on the TEM twin (option A)
+
+Free lens control off, the specimen holder in, column valves open: the twin as an operator drives it, with the
+same `twin` object. Skipped on option B.
+"""),
+        ("code", TEM_TWIN_OPERATOR),
         ("md", "Choose the specimen and the stage position, then image at 20 000x and at 1 050 000x with the twin's fast "
                "model (about 1-2.5 s per image):"),
         ("code", TEM_TWIN_SAMPLE),
@@ -228,21 +248,6 @@ use the twin's own specimen) and the result is written as a NeXus file. Expect a
 2-core machine; use it for a few reference images, not inside loops.
 """),
         ("code", TEM_TWIN_FULLSIM),
-        ("md", f"""
-## Submission
-
-Estimate every hidden parameter with an uncertainty, say which are identifiable, and score on practice seeds
-(`python -m mlm3.column_oracle.score submission.json`). The nominal design as a baseline:
-"""),
-        ("code", f"""
-from mlm3.column_oracle.score import score, prior_sigma
-truth = col.truth()                                   # practice seeds only
-baseline = {{"level": "{level}", "seed": 3, "estimates": {{
-    n: {{k: [col.public_nominal[n].get(k, 1.0 if k == "gain" else 0.0), prior_sigma(k, col.public_nominal[n])] for k in d}}
-    for n, d in truth.items()}}}}
-r = score(baseline, truth, col.public_nominal)
-print("nominal design: score %.3f (accuracy %.3f, interval %.3f)" % (r["total"], r["accuracy"], r["interval"]))
-"""),
     ]
     return nb_of(cells)
 
@@ -820,10 +825,16 @@ Part A's specimen, at `TWIN_TILT`, and grabs an image through the SmartSEM API.
     return nb_of(body)
 
 
+def sem_nb(task):
+    """The SEM notebooks: option A (EDMORE's SEM twin, default) and option B (the harness) with the same calls."""
+    from sem_notebooks import s1_cells, s2_cells, s3_cells
+    return nb_of({"S1": s1_cells, "S2": s2_cells, "S3": s3_cells}[task]())
+
+
 if __name__ == "__main__":
     for lev in ("L1", "L2", "L3"):
         nbf.write(titan_notebook(lev), ROOT / f"titan_column_{lev}" / "example.ipynb")
-    nbf.write(sem_notebook("S1"), ROOT / "sem_resolution_dose" / "example.ipynb")
-    nbf.write(sem_notebook("S2"), ROOT / "sem_3d_surface" / "example.ipynb")
-    nbf.write(sem3d_notebook(), ROOT / "sem_3d_surface" / "example_3d_model.ipynb")
+    nbf.write(sem_nb("S1"), ROOT / "sem_resolution_dose" / "example.ipynb")
+    nbf.write(sem_nb("S2"), ROOT / "sem_3d_surface" / "example.ipynb")
+    nbf.write(sem_nb("S3"), ROOT / "sem_3d_surface" / "example_3d_model.ipynb")
     print("written")

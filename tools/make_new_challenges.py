@@ -125,7 +125,17 @@ def enhance(image: np.ndarray, meta: dict) -> np.ndarray:
   P segregation. **A model that covers only some of them scores lower:** every specimen counts with the same weight,
   and one that is not handled scores 0. A model can declare its coverage with `SUPPORTED_SAMPLES = [...]`.
 
-**Score** (`python -m mlm3.hrtem your_solution.py`):
+**Option A (default) and option B (backup).** The pairs come from an object called `twin` with one call,
+`twin.make_pair(sample, x_nm, y_nm, dose, seed)`:
+
+* **option A**, `hrtem.source()` with EDMORE's TEM twin running (AutoScript, port 7524): the twin's camera images at
+  530 000× (0.5 s) and 660 000× (10 s, nearly noise-free), at Scherzer focus, normalised to vacuum = 1 where the
+  field has vacuum (`meta["normalised"]`). They carry what the real Titan adds: the projector rotation between the
+  two magnifications, the BM-Ceta camera and the twin's alignment. The atomic level needs 4-6 GB in the twin.
+* **option B**, `hrtem.source(prefer="harness")`, or automatically when no twin answers: the same multiscale engine
+  in-process, noise-free target, no camera, no projector rotation.
+
+**Score** (`python -m mlm3.hrtem your_solution.py`, option A by default, `--backend harness` for option B):
 * **Resolution.** The Fourier ring correlation (FRC) of the prediction with the noise-free atomic image is
   computed, and the resolution is the first spatial frequency where the FRC (3-ring running mean) falls below 0.5.
 * **Improvement.** It is measured against the input upsampled to the target grid (cubic, `hrtem.baseline`), as a
@@ -139,8 +149,8 @@ def enhance(image: np.ndarray, meta: dict) -> np.ndarray:
   multislice time.
 
 **Files:**
-* [example.ipynb](example.ipynb): input/target pairs, the FRC, the scoring, and the same pair from the running twin
-  through AutoScript (two magnifications, specimen positions).
+* [example.ipynb](example.ipynb): an input/target pair, the FRC, the scoring, on option A (the TEM twin, default)
+  or option B (in-process) with the same calls.
 * [make_training_set.ipynb](make_training_set.ipynb) generates a training set of input/target pairs. It covers all
   17 examples, several specimen seeds and positions, defocus, tilt and dose, and writes them as NeXus NXem files with
   the sample type and imaging conditions in the metadata, ready for upload to NOMAD. The pre-computed set goes to
@@ -153,38 +163,50 @@ python -m mlm3.hrtem tem_hrtem_surrogate/baseline_solution.py --positions 1 --sa
 python -m mlm3.hrtem my_solution.py --seed 2026 --positions 2 --out result.json                            # all 17
 ```
 
-**Training data.** `hrtem.make_pair(sample, x_nm, y_nm, dose, seed)` gives input, clean input, metadata and target
-for any position, and `hrtem.image(sample, x, y, mag)` gives any magnification. It uses the twin's own engine
-in-process, at 300 kV with Scherzer focus and no projector rotation; a pair takes 6-45 s. The running twin
-(notebook, Part B) adds what a real session has: the projector rotation between magnifications, the camera, the
-alignment state and drift. A model that also handles those is welcome.
+**Training data.** `twin.make_pair(sample, x_nm, y_nm, dose, seed)` gives input, metadata and target for any
+position, on either option. Option B (`hrtem.make_pair`, `hrtem.image(sample, x, y, mag)` for any magnification) uses
+the twin's engine in-process, at 300 kV with Scherzer focus and no projector rotation; a pair takes 6-45 s. Option A
+adds what a real session has: the projector rotation between magnifications, the camera and the alignment state. A
+model that also handles those is welcome.
 """ + EDMORE_SETUP_MD + TEM_CALLS_MD
 
 HRTEM_NB = [
-    ("md", "# Challenge 2.5: from the twin's fast image to its atomic image\n\nPart A uses the generator and the "
-           "test routine in `mlm3.hrtem` (in-process, no server). Part B takes the same kind of pair from the running "
-           "TEM twin through AutoScript."),
+    ("md", """# Challenge 2.5: from the twin's fast image to its atomic image
+
+**Option A (default): the TEM twin in EDMORE.** Start it first: EDMORE app → TEM card → Open twin, or
+`python -m tem_twin3 --headless` in EDMORE's `vendor/talos-twin` (AutoScript on port 7524). The pairs are the twin's
+camera images at 530 000× and 660 000× (10 s exposure), with what the real Titan adds: the projector rotation
+between the two magnifications, the BM-Ceta camera and the twin's alignment. The atomic level needs 4-6 GB of
+memory in the twin.
+
+**Option B (backup): the same multiscale engine in-process** (no server, each pair in its own process): noise-free
+target, no camera, no projector rotation. Set `BACKEND = "harness"`, or leave `"edmore"`: without a running twin the
+notebook falls back to option B by itself.
+
+Both are an object called `twin` with the same call, `twin.make_pair(sample, x_nm, y_nm, dose, seed)`, so every
+cell below runs unchanged on either."""),
     ("code", SETUP),
     ("code", r"""
 from mlm3 import hrtem
+BACKEND = "edmore"                                    # option A: the TEM twin in EDMORE; option B: "harness"
+twin = hrtem.source(prefer=BACKEND)
 print(len(hrtem.SAMPLES), "specimens:", ", ".join(hrtem.SAMPLES))
 print("input %d x at %d px: field %.1f nm (%s);  target %d x: field %.1f nm (%s)" % (
     hrtem.INPUT_MAG, hrtem.N, hrtem.FIELD_NM[hrtem.INPUT_MAG], hrtem.LOD[hrtem.INPUT_MAG],
     hrtem.TARGET_MAG, hrtem.FIELD_NM[hrtem.TARGET_MAG], hrtem.LOD[hrtem.TARGET_MAG]))
 """),
-    ("md", "## Part A: an input/target pair\n\nA test position is the centre of a random particle (or a random point "
-           "with specimen). The input is the meso-level image at 530 000× with shot noise; the target the atomic-level "
+    ("md", "## An input/target pair\n\nA test position is the centre of a random particle (or a random point "
+           "with specimen). The input is the meso-level image at 530 000× with noise; the target the atomic-level "
            "image at 660 000×."),
     ("code", r"""
-rng = np.random.default_rng(1)
 sample = "FeOx_core_shell"                            # Fe-oxide core-shell particles (lighter on memory than Au on carbon)
-# each step runs in its own process (hrtem.isolated), so this kernel stays small next to the twin of Part B
-x, y = -1402.0, 1254.0   # a particle centre found by hrtem.isolated("find_position", sample, rng); fixed here because
-                         # the twin of Part B needs about 3.6 GB for it (other particles up to 6 GB: use 16 GB of memory)
+x, y = -1402.0, 1254.0   # a particle centre found by hrtem.isolated("find_position", sample, rng); about 3.6 GB for
+                         # its atomic level (other particles up to 6 GB: use 16 GB of memory)
 t0 = time.time()
-pair = hrtem.isolated("make_pair", sample, x, y, dose=hrtem.DOSE, seed=1)
-print("position (%.0f, %.0f) nm; input %.1f s (%s), target %.1f s (%s); total %.0f s" % (
-    x, y, pair["seconds"]["input"], pair["input_meta"]["lod"], pair["seconds"]["target"], pair["target_lod"], time.time() - t0))
+pair = twin.make_pair(sample, x, y, dose=hrtem.DOSE, seed=1)
+print("%s: position (%.0f, %.0f) nm; input %.1f s (%s), target %.1f s (%s); total %.0f s" % (
+    twin.backend, x, y, pair["seconds"]["input"], pair["input_meta"]["lod"], pair["seconds"]["target"], pair["target_lod"],
+    time.time() - t0))
 base = hrtem.baseline(pair["input"], pair["input_meta"])
 fig, ax = plt.subplots(1, 3, figsize=(15, 5))
 for a, im, t in zip(ax, (pair["input"], base, pair["target"]),
@@ -192,7 +214,7 @@ for a, im, t in zip(ax, (pair["input"], base, pair["target"]),
     lo, hi = np.percentile(im, [1, 99]); a.imshow(im, cmap="gray", vmin=lo, vmax=hi); a.set_title(t); a.axis("off")
 plt.show()
 """),
-    ("md", "## The score: Fourier ring correlation with the noise-free target"),
+    ("md", "## The score: Fourier ring correlation with the target"),
     ("code", r"""
 px = pair["input_meta"]["target_px_nm"]
 k, f = hrtem.frc(base, pair["target"])
@@ -202,59 +224,23 @@ plt.axvline(r["k_max"], c="r", label="k_max (target Nyquist / information limit)
 plt.xlabel("spatial frequency (1/nm)"); plt.ylabel("FRC"); plt.legend(); plt.show()
 print({k: (round(v, 3) if isinstance(v, float) else v) for k, v in r.items()})
 """),
-    ("md", "A solution is a file with `enhance(image, meta)`. The baseline (cubic upsampling) scores 0 by construction. "
-           "Here the test routine runs on two specimens and one position each; the 14 others count as 0."),
+    ("md", "A solution is a file with `enhance(image, meta)`. The baseline (cubic upsampling) scores 0 by "
+           "construction. Here the test routine runs on two specimens and one position each, with the same backend "
+           "as above (`--backend edmore` or `harness`); the others count as 0."),
     ("code", r"""
 import subprocess, tempfile                                # the test routine from the command line (own process)
 out = Path(tempfile.gettempdir()) / "hrtem_baseline_result.json"
 subprocess.run([sys.executable, "-m", "mlm3.hrtem", str(ROOT / "tem_hrtem_surrogate" / "baseline_solution.py"),
-                "--samples", "Au_on_holey_carbon", "FeOx_core_shell", "--positions", "1", "--out", str(out)],
-               cwd=ROOT, check=True, capture_output=True)
+                "--samples", "Au_on_holey_carbon", "FeOx_core_shell", "--positions", "1", "--out", str(out),
+                "--backend", twin.backend], cwd=ROOT, check=True, capture_output=True)
 res = json.loads(out.read_text())
-print("score %.3f, specimens covered %d of 16" % (res["score"], res["covered"]))
+print("%s: score %.3f, specimens covered %d of %d" % (res["backend"], res["score"], res["covered"], len(hrtem.SAMPLES)))
 """),
-    ("md", """## Part B: the same from the running TEM twin (AutoScript)
-
-The twin's camera images also carry the projector rotation between the two magnifications, the BM-Ceta camera and
-the alignment state. `twin.mtruth` reports which level of detail the twin used."""),
-    ("code", CONNECT_TEM),
-    ("code", r"""
-if m is not None:
-    cfg.get_value("twin.holder=in")
-    t0 = time.time()
-    while m.vacuum.state != "Ready" and time.time() - t0 < 180:
-        time.sleep(2)
-    m.vacuum.column_valves.open(); m.optics.unblank()
-    cfg.get_value('twin.state={"drift": false}')
-    cfg.get_value("twin.msample=" + sample)                               # the same specimen as in Part A
-    m.specimen.stage.absolute_move(StagePosition(x=x * 1e-9, y=y * 1e-9))  # the same position
-    mags = list(m.optics.magnification.available_values)
-    m.optics.focusing.tem.defocus = -60e-9
-    shots = []
-    ram_gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1e9
-    nominals = (hrtem.INPUT_MAG, hrtem.TARGET_MAG)                         # last without atoms, first with atoms
-    if ram_gb < 12:                                                        # the twin's atomic level needs 4-6 GB
-        print("%.0f GB of memory: the 660 kx (atomic) acquisition is skipped here; with 16 GB it runs in 10-60 s" % ram_gb)
-        nominals = nominals[:1]
-    for nominal in nominals:
-        m.optics.magnification.value = next(v for v in mags if v.nominal == nominal)
-        t0 = time.time()
-        img = m.acquisition.acquire_camera_image(CameraType.BM_CETA, 1024, 0.5)
-        last = json.loads(cfg.get_value("twin.mtruth"))["last"]
-        shots.append((nominal, img.data.astype(float), time.time() - t0, last))
-        print("%d x: %.1f s, level of detail %s, pixel %.4f nm, field %.1f nm" % (
-            nominal, time.time() - t0, last["lod"], last["px_nm"], last["field_nm"]))
-    fig, ax = plt.subplots(1, len(shots), figsize=(5.5 * len(shots), 5.5), squeeze=False)
-    for a, (nominal, im, dt, last) in zip(ax[0], shots):
-        lo, hi = np.percentile(im, [1, 99]); a.imshow(im, cmap="gray", vmin=lo, vmax=hi)
-        a.set_title("twin %d x (%s, %.0f s)" % (nominal, last["lod"], dt)); a.axis("off")
-    plt.show()
-"""),
-    ("md", "Other positions: move the stage (`absolute_move`), or let `hrtem.find_position(sample, rng)` pick particles. "
-           "Other specimens: `cfg.get_value(\"twin.msample=<name>\")` with a name from `twin.mexamples`."),
+    ("md", "Other positions: `hrtem.find_position(sample, rng)` picks particles; other specimens: any of "
+           "`hrtem.SAMPLES`. On option A, `twin.m` is the AutoScript client behind `make_pair` (the twin's operator "
+           "controls; `twin.cfg.get_value(\"twin.mtruth\")` reports the level of detail of the last image)."),
 ]
 
-# ============================================================================================== 3.11
 ZA_README = """# Challenge 3.11: Autonomous nanoparticle search and zone-axis alignment
 
 ML in Microscopy Hackathon 3 (HU Berlin site) · Christoph Koch, Manish Kumar, Meng Zhao

@@ -12,11 +12,12 @@ are and how strong they are. Say which of these properties can be determined wel
 **How far you can get:** all 18 parameters are identifiable well (Cramér-Rao bound below 10 % of the prior) with the default design of 37 settings (EDMORE `challenges/column-reverse-engineering/reference/identifiability_L1.json`). Better experiments
 can beat this; real image analysis will do worse.
 
-**Example notebook:** [example.ipynb](example.ipynb) drives the column with the free lens controls to a chosen
-state and records an image (Part A), then shows the TEM twin's own controls: choosing a specimen and a stage
-position, going to high magnification, and a full abTEM simulation with its computation time (Part B).
+**Example notebook:** [example.ipynb](example.ipynb), on option A (the TEM twin, default) or option B (in-process)
+with the same calls: it drives the column with the free lens controls to a chosen state and records images, and
+scores the nominal design (Part A); then, on option A only, the TEM twin's own controls: choosing a specimen and a
+stage position, going to high magnification, and a full abTEM simulation with its computation time (Part B).
 
-**Rules:** your code talks to the column only through the oracle calls below. Building your own model of the column
+**Rules:** your code talks to the column only through the free-lens-control calls below. Building your own model of the column
 from the public design (with emtwin or anything else) is allowed and encouraged; reading the oracle's internal state
 is not. Planned budget for the final runs: 3000 acquisitions per seed.
 
@@ -36,21 +37,29 @@ git clone https://github.com/ben-mengz/EDMORE
 export EDMORE=$PWD/EDMORE                 # or keep EDMORE next to this repository
 ```
 
-The TEM twin itself (Part B of the notebook) runs inside **EDMORE**, the Microscopy Hackathon 3 desktop app:
-start the app, open the TEM twin (Overview → TEM card → Open twin) and it listens for AutoScript on port 7524. Without
-the app: `python -m tem_twin3 --headless` in EDMORE's `vendor/talos-twin` folder (needs `playwright install chromium`).
+**Option A (default): the TEM twin in EDMORE.** Start the app, open the TEM twin (Overview → TEM card → Open twin)
+and it listens for AutoScript on port 7524; without the app: `python -m tem_twin3 --headless` in EDMORE's
+`vendor/talos-twin` (needs `playwright install chromium`). **Option B (backup): the same hidden column in-process**,
+no server. `open_titan(level, seed)` takes option A when the twin answers and falls back to option B otherwise
+(`prefer="harness"` forces B). Both are an object called `twin` with the same AutoScript calls.
 
-## The column oracle: free lens control (what your solution may call)
+## Free lens control: one command set on option A and option B (what your solution may call)
 
-`from mlm3.column_oracle import ColumnOracle` (in-process) or, as in the evaluation, through the server:
+AutoScript has no call for single lens currents; the TEM twin offers them through its configuration key
+`twin.column` (the column oracle behind the twin's camera). Option B answers the same key in-process:
 
-```sh
-python -m mlm3.column_oracle.server --level L1 --seed 3        # http://127.0.0.1:8790
-```
 ```python
-from mlm3.column_oracle.client import ColumnClient
-col = ColumnClient()                       # same methods as ColumnOracle
+from mlm3.column_oracle.twin import open_titan, ColumnControl
+twin = open_titan("L1", seed=3)       # option A (the TEM twin over AutoScript) if it runs, else option B
+cfg = twin.service.autoscript.server.configuration
+cfg.get_value('twin.column={"lens": {"intermediate_lens": 0.95}}')        # the raw call, the same on both options
+img = twin.acquisition.acquire_camera_image(CameraType.BM_CETA, 512, 0.01)   # .data, pixel size in .metadata
+col = ColumnControl(twin)                  # the twin.column calls wrapped: the methods below
 ```
+
+The same column is also served on its own (`python -m mlm3.column_oracle.server --level L1 --seed 3`, port
+8790, `mlm3.column_oracle.client.ColumnClient`) and in-process (`mlm3.column_oracle.ColumnOracle`), with the same
+methods.
 
 | Call | Arguments | Effect / returns |
 |---|---|---|
@@ -134,5 +143,5 @@ The TEM twin also has an MCP server (port 8000 in EDMORE) for agents: `microscop
 `aperture`, `beam_control`, `specimen_holder`, `auto_align`, `run_auto_function`, `twin_ground_truth`,
 `twin_randomize`, `list_workbench_functions`, `run_workbench_function`.
 
-For this challenge the TEM twin is context: its column is the nominal design, not the hidden one. Your
-reverse-engineering code must use the oracle only.
+With free lens control off (`col.stop()`), the twin's own optics are the nominal design, not the hidden column:
+your reverse-engineering code must use the free-lens-control calls only.

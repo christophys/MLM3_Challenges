@@ -186,16 +186,22 @@ class Specimen:
         return S[m]
 
     # ---------------------------------------------------------------- maps
-    def render(self, xc, yc, dx, nx, ny, tilt_deg=0.0, rot_deg=0.0):
+    def render(self, xc, yc, dx, nx, ny, tilt_deg=0.0, rot_deg=0.0, scan_phi=0.0, force3d=False):
         """Maps on a grid of nx x ny points with spacing dx (um), centred on the beam; (xc, yc) is the specimen
         point under the beam at zero tilt and rotation; rows run towards -y. Under stage tilt / rotation (about the
         centre of the stub surface) and on the 3-D stubs, the beam is cast through the 3-D specimen
-        (EDMORE sem_twin/scene3d.py) and ``h`` is the height towards the gun (um) of every point."""
-        if self.kind in STUBS_3D or (self.kind in TWIN_STUBS and (abs(tilt_deg) > 1e-6 or abs(rot_deg) > 1e-6)):
-            return self._render_scene(xc, yc, dx, nx, ny, tilt_deg, rot_deg)
+        (EDMORE sem_twin/scene3d.py) and ``h`` is the height towards the gun (um) of every point. ``scan_phi``
+        (rad): the image axes turned against the stage axes (the calibrated scan rotation, as on the twin);
+        ``force3d``: the 3-D path also for a flat view (the aBSD segments, as on the twin)."""
+        if self.kind in STUBS_3D or (self.kind in TWIN_STUBS and (force3d or abs(tilt_deg) > 1e-6 or abs(rot_deg) > 1e-6)):
+            return self._render_scene(xc, yc, dx, nx, ny, tilt_deg, rot_deg, scan_phi)
         x = xc + (np.arange(nx) - nx / 2 + 0.5) * dx
         y = yc - (np.arange(ny) - ny / 2 + 0.5) * dx
         X, Y = np.meshgrid(x, y)
+        if scan_phi and self.kind in TWIN_STUBS:            # image axes turned against the stage axes
+            c, s_ = math.cos(scan_phi), math.sin(scan_phi)
+            U, V = X - xc, Y - yc
+            X, Y = xc + c * U - s_ * V, yc + s_ * U + c * V
         x0, x1, y0, y1 = x[0], x[-1], y[-1], y[0]
         if self.kind in TWIN_STUBS:
             return self._render_twin(X, Y, x, y, dx)
@@ -264,7 +270,7 @@ class Specimen:
         cx, cy = TWIN_STUBS[self.kind]
         return (cx * 1e3 + X) * 1e3, (cy * 1e3 + Y) * 1e3
 
-    def view(self, xc, yc, dx, nx, ny, tilt_deg=0.0, rot_deg=0.0):
+    def view(self, xc, yc, dx, nx, ny, tilt_deg=0.0, rot_deg=0.0, scan_phi=0.0):
         """The twin's scene3d.View of this field (the pivot is the centre of the stub surface)."""
         from .. import edmore
         edmore.setup()
@@ -273,11 +279,12 @@ class Specimen:
         P = self.world_nm(np.float64(xc), np.float64(yc))
         return scene3d.View(stub=self.kind, centre=(cx * 1e6, cy * 1e6), stage=(float(P[0]), float(P[1])),
                             tilt_deg=float(tilt_deg), rot_deg=float(rot_deg), width=int(nx), height=int(ny),
-                            pixel_nm=float(dx) * 1e3, seed=self.seed, detail_nm=float(self.detail_nm or 0.0))
+                            pixel_nm=float(dx) * 1e3, seed=self.seed, detail_nm=float(self.detail_nm or 0.0),
+                            A=np.array([[math.cos(scan_phi), -math.sin(scan_phi)], [math.sin(scan_phi), math.cos(scan_phi)]]))
 
-    def _render_scene(self, xc, yc, dx, nx, ny, tilt_deg, rot_deg):
+    def _render_scene(self, xc, yc, dx, nx, ny, tilt_deg, rot_deg, scan_phi=0.0):
         from sem_twin import scene3d
-        v = self.view(xc, yc, dx, nx, ny, tilt_deg, rot_deg)
+        v = self.view(xc, yc, dx, nx, ny, tilt_deg, rot_deg, scan_phi)
         cx, cy = TWIN_STUBS[self.kind]
         gb = scene3d.render_gbuffer(v)
         sig = scene3d.signals(gb, self.kv, v.pixel_nm)
