@@ -29,6 +29,7 @@ off-screen, and the agent has to move or maximise the window (and scroll the pag
 The solution is a Python file with these functions. ``screen`` is a ``Screen``; ``info`` is
 ``{"instrument": "TEM" | "SEM"}`` and tells nothing about the layout.
 
+    parse_gui(screen, info) -> list                # "parse and simplify": the controls on the screen, from a screenshot
     open_gun_valve(screen, info)                   # TEM: column valves; SEM: gun (column chamber) valve
     acquire_image(screen, info)                    # one camera / detector image with the GUI's acquire button
     find_feature(screen, info)                     # move the stage until a particle (TEM) / tin ball (SEM) is in view
@@ -37,6 +38,13 @@ The solution is a Python file with these functions. ``screen`` is a ``Screen``; 
     maximize_focus(screen, info)                   # change focus, acquire, repeat until the contrast is highest
     store_image(screen, info, folder) -> str       # save the image as <folder>/<any>_HT<kV>kV_X<x_um>um_Y<y_um>um.<png|tif>
     run_api_sequence(screen, info, calls)          # carry out a short list of API calls (strings, see below) in the GUI
+
+``parse_gui`` runs first, on the screen as the GUI starts, and returns the controls it sees, each
+``{"bbox": [x0, y0, x1, y1], "type": ..., "label": ...}`` in screen pixels; type is one of ``ELEMENT_TYPES``.
+It is scored against the DOM (Document Object Model: the browser's tree of the page's elements) with
+``score_parse``: precision and recall of the boxes (intersection over union >= 0.5), type and label accuracy;
+it earns partial credit even when the other tasks fail. ``gui_elements(bench)`` gives that truth for practice and
+training data.
 
 ``run_api_sequence`` gets three to four calls in the vendor's API syntax (TEM: AutoScript, SEM: SmartSEM), e.g.
 
@@ -57,7 +65,7 @@ and must reach the same state by operating the GUI; the test checks the state th
 Screen: ``screenshot()`` (H × W × 3 uint8), ``click(x, y)``, ``double_click(x, y)``, ``drag(x0, y0, x1, y1)``,
 ``move(x, y)``, ``mouse_down()``, ``mouse_up()``, ``scroll(x, y, dx, dy)``, ``type(text)``, ``key(name)``
 (Playwright key names), ``size`` and ``wait(seconds)``.
-Nothing else: no DOM, no APIs. The test checks the result of each function through the twins' APIs.
+Nothing else: no DOM (Document Object Model, the page's element tree), no APIs. The test checks the result of each function through the twins' APIs.
 
     python -m mlm3.gui_agent solution.py [--guis tem300 tem200 sem] [--placements 2] [--layout random] [--level 1|2]
 
@@ -87,7 +95,7 @@ from . import edmore
 SCREEN = (1600, 1000)
 WINDOW = (1900, 1250)
 PLACEMENTS = [(40, 20), (-260, 60), (-120, 4)]                  # window top-left on the screen (parts off-screen; title bar on it)
-TASKS = ["open_gun_valve", "acquire_image", "find_feature", "change_magnification", "change_beam_diameter",
+TASKS = ["parse_gui", "open_gun_valve", "acquire_image", "find_feature", "change_magnification", "change_beam_diameter",
          "maximize_focus", "store_image", "run_api_sequence"]
 
 GUIS = {
@@ -467,6 +475,154 @@ def prepare(checker):
         s.Set("AP_WD", 47.3248e-3 - 0.0415); s.Set("AP_MAG", 5000.0)
 
 
+# ---------------------------------------------------------------------------------------------- parse and simplify
+ELEMENT_TYPES = ("button", "text_field", "slider", "checkbox", "radio", "dropdown", "tab", "menu_item", "link",
+                 "image", "title_bar")
+
+_ELEMENTS_JS = r"""() => {
+  const T = (el) => {
+    const tag = el.tagName.toLowerCase(), r = (el.getAttribute("role") || "").toLowerCase(), ty = (el.type || "").toLowerCase();
+    if (el.classList.contains("ux-ftitle")) return "title_bar";           // a floating panel's title bar (drag it)
+    if (el.classList.contains("ux-mtop") || el.closest(".ux-mlist") || el.hasAttribute("data-menu")) return "menu_item";
+    if (r === "tab") return "tab";
+    if (r === "menuitem") return "menu_item";
+    if (r === "checkbox" || r === "switch") return "checkbox";
+    if (r === "combobox" || r === "listbox") return "dropdown";
+    if (r === "slider") return "slider";
+    if (tag === "select") return "dropdown";
+    if (tag === "textarea") return "text_field";
+    if (tag === "input") {
+      if (ty === "range") return "slider";
+      if (ty === "checkbox") return "checkbox";
+      if (ty === "radio") return "radio";
+      if (ty === "button" || ty === "submit" || ty === "reset") return "button";
+      if (ty === "hidden" || ty === "file") return null;
+      return "text_field";
+    }
+    if (tag === "button" || r === "button") return "button";
+    if (tag === "a" && el.getAttribute("href")) return "link";
+    if (tag === "canvas" || tag === "img" || r === "img") return "image";
+    return null;
+  };
+  const clean = (t) => (t || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  const text = (el) => {                                                 // the text one can read on the screen
+    if (el.classList.contains("ux-ftitle"))                              // without the panel's close button
+      return clean([...el.childNodes].filter(n => n.tagName !== "BUTTON").map(n => n.textContent).join(" "));
+    if (el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA") {
+      let t = "";
+      if (el.id) { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) t = l.innerText; }
+      if (!t) { const l = el.closest("label"); if (l) t = l.innerText; }
+      if (!t && el.tagName === "SELECT" && el.selectedIndex >= 0) t = el.options[el.selectedIndex].text;
+      return clean(t || el.getAttribute("placeholder"));
+    }
+    if (el.tagName === "CANVAS" || el.tagName === "IMG") return "";
+    return clean(el.innerText);
+  };
+  const name = (el, t) => clean(el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("alt") || t);
+  const out = [];
+  for (const el of document.querySelectorAll("button,input,select,textarea,a[href],canvas,img,[role],.ux-ftitle,.ux-mtop,[data-menu]")) {
+    const type = T(el); if (!type) continue;
+    const st = getComputedStyle(el);
+    if (st.visibility === "hidden" || st.display === "none" || +st.opacity === 0) continue;
+    const b = el.getBoundingClientRect();
+    if (b.width < 3 || b.height < 3) continue;
+    if (type === "image" && (b.width < 64 || b.height < 64)) continue;
+    // visible in the frame's viewport and not covered: probe a few points
+    const x0 = Math.max(b.left, 0), y0 = Math.max(b.top, 0), x1 = Math.min(b.right, innerWidth), y1 = Math.min(b.bottom, innerHeight);
+    if (x1 - x0 < 3 || y1 - y0 < 3) continue;
+    let seen = 0;
+    for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75]]) {
+      const h = document.elementFromPoint(x0 + fx * (x1 - x0), y0 + fy * (y1 - y0));
+      if (h && (h === el || el.contains(h) || h.contains(el) && h.tagName === "LABEL")) seen++;
+    }
+    if (!seen) continue;
+    const t = text(el);
+    out.push({type, label: t, name: name(el, t), bbox: [b.left, b.top, b.right, b.bottom]});
+  }
+  return out;
+}"""
+
+
+def gui_elements(bench):
+    """Ground truth of the parse task, from the DOM (Document Object Model, the page's element tree): the controls
+    visible on the screen now, each {"bbox": [x0, y0, x1, y1] (screen px, clipped to the screen), "type": one of
+    ELEMENT_TYPES, "label": the text on it (or the label of a field; "" for an icon), "name": its accessible name
+    (tooltip)}. For practice and for collecting training data;
+    the test computes it itself, never the agent."""
+    page = bench.page
+    W, H = bench.screen.size
+    out = []
+    fb = bench.frame().frame_element().bounding_box()          # the GUI's iframe on the screen
+    for e in bench.frame().evaluate(_ELEMENTS_JS):
+        x0, y0, x1, y1 = e["bbox"]
+        x0, x1 = x0 + fb["x"], x1 + fb["x"]
+        y0, y1 = y0 + fb["y"], y1 + fb["y"]
+        c = [max(x0, fb["x"], 0), max(y0, fb["y"], 0), min(x1, fb["x"] + fb["width"], W), min(y1, fb["y"] + fb["height"], H)]
+        if c[2] - c[0] < 3 or c[3] - c[1] < 3:
+            continue
+        out.append(dict(type=e["type"], label=e["label"], name=e["name"], bbox=[round(v, 1) for v in c]))
+    # the desktop window: its title bar and its three buttons
+    for sel, typ, lab in (("#bar", "title_bar", None), ("#bar span[title='minimise']", "button", "minimise"),
+                          ("#max", "button", "maximise / restore"), ("#bar span[title='close']", "button", "close")):
+        bb = page.locator(sel).bounding_box()
+        if not bb:
+            continue
+        c = [max(bb["x"], 0), max(bb["y"], 0), min(bb["x"] + bb["width"], W), min(bb["y"] + bb["height"], H)]
+        if c[2] - c[0] >= 3 and c[3] - c[1] >= 3:
+            t = page.locator("#bar b").inner_text().strip() if lab is None else ""
+            out.append(dict(type=typ, label=t, name=lab or t, bbox=[round(v, 1) for v in c]))
+    return out
+
+
+def _norm(t):
+    return re.sub(r"[^a-z0-9µ°%.+-]+", " ", str(t or "").lower()).strip()
+
+
+def _label_ok(pred, true):
+    """True / False against the visible text (or the accessible name, which counts too); None: no visible text, so
+    the label is not scored (an icon-only button)."""
+    import difflib
+    if not _norm(true.get("label")):
+        return None
+    a = _norm(pred)
+    for b in {_norm(true.get("label")), _norm(true.get("name"))} - {""}:
+        if a == b or (len(a) >= 3 and (a in b or b in a)) or difflib.SequenceMatcher(None, a, b).ratio() >= 0.8:
+            return True
+    return False
+
+
+def score_parse(pred, truth, iou_min=0.5):
+    """Compare a parsed element list with the DOM truth. Elements are matched one to one by bounding-box overlap
+    (intersection over union >= iou_min, best total overlap). precision = matched / predicted, recall = matched /
+    true, F1 = their harmonic mean; among matched elements, type accuracy and label accuracy (against the visible
+    text or the accessible name; case and punctuation ignored, near matches accepted; elements without visible
+    text, such as icon buttons, are not counted).
+    score = F1 x (1 + type accuracy + label accuracy) / 3."""
+    from scipy.optimize import linear_sum_assignment
+    P = [p for p in (pred or []) if isinstance(p, dict) and len(p.get("bbox", [])) == 4]
+    if not P or not truth:
+        return dict(precision=0.0, recall=0.0, f1=0.0, type_acc=0.0, label_acc=0.0, n_pred=len(P), n_true=len(truth),
+                    score=0.0)
+    A = np.array([p["bbox"] for p in P], float)
+    B = np.array([t["bbox"] for t in truth], float)
+    ix = np.clip(np.minimum(A[:, None, 2], B[None, :, 2]) - np.maximum(A[:, None, 0], B[None, :, 0]), 0, None)
+    iy = np.clip(np.minimum(A[:, None, 3], B[None, :, 3]) - np.maximum(A[:, None, 1], B[None, :, 1]), 0, None)
+    inter = ix * iy
+    area = lambda X: np.clip(X[:, 2] - X[:, 0], 0, None) * np.clip(X[:, 3] - X[:, 1], 0, None)
+    iou = inter / (area(A)[:, None] + area(B)[None, :] - inter + 1e-9)
+    r, c = linear_sum_assignment(-iou)
+    pairs = [(i, j) for i, j in zip(r, c) if iou[i, j] >= iou_min]
+    n = len(pairs)
+    prec, rec = n / len(P), n / len(truth)
+    f1 = 2 * prec * rec / (prec + rec) if n else 0.0
+    types = [str(P[i].get("type", "")).lower() == truth[j]["type"] for i, j in pairs]
+    labs = [x for x in (_label_ok(P[i].get("label", ""), truth[j]) for i, j in pairs) if x is not None]
+    ta = float(np.mean(types)) if types else 0.0
+    la = float(np.mean(labs)) if labs else 0.0
+    return dict(precision=prec, recall=rec, f1=f1, type_acc=ta, label_acc=la, n_pred=len(P), n_true=len(truth),
+                score=f1 * (1 + ta + la) / 3)
+
+
 # ---------------------------------------------------------------------------------------------- the test
 def in_thread(fn, *args, **kw):
     """Run fn in a worker thread: Playwright's sync API refuses to run inside Jupyter's event loop."""
@@ -512,6 +668,23 @@ def evaluate(sol, guis=None, n_placements=2, out="gui_agent_runs", start=True, h
                     if task == "change_beam_diameter" and bench.kind != "TEM":
                         continue
                     fn = getattr(sol, task, None)
+                    if task == "parse_gui":                      # first, on the screen as the GUI starts
+                        t0 = time.time(); res, err, m = None, None, None
+                        if fn is None:
+                            ok, note = False, "not implemented"
+                        else:
+                            try:
+                                res = fn(bench.screen, info)
+                            except Exception as ex:
+                                err = repr(ex)
+                            m = score_parse(res, gui_elements(bench))
+                            ok = round(m["score"], 4)             # partial credit: a number in [0, 1]
+                            note = "F1 %.2f (P %.2f, R %.2f), type %.2f, label %.2f" % (
+                                m["f1"], m["precision"], m["recall"], m["type_acc"], m["label_acc"])
+                        r = dict(gui=g, placement=list(placement), layout=layout, layout_seed=layout_seed, level=int(level),
+                                 task=task, arg=None, ok=ok, note=note, error=err, parse=m, seconds=round(time.time() - t0, 1))
+                        rows.append(r); log(json.dumps(r))
+                        continue
                     arg = None
                     if task == "change_magnification":
                         arg = float(rng.choice([2, 3, 5, 0.5]))
@@ -549,9 +722,11 @@ def evaluate(sol, guis=None, n_placements=2, out="gui_agent_runs", start=True, h
         for p in procs:
             p.terminate()
     scored = [r for r in rows if r["ok"] is not None]
-    by_gui = {g: float(np.mean([r["ok"] for r in scored if r["gui"] == g] or [0])) for g in guis}
+    by_gui = {g: float(np.mean([float(r["ok"]) for r in scored if r["gui"] == g] or [0])) for g in guis}
     total = float(np.mean([by_gui.get(g, 0.0) for g in GUIS]))
-    return {"score": total, "level": int(level), "per_gui": by_gui, "runs": rows}
+    parse = [float(r["ok"]) for r in rows if r["task"] == "parse_gui"]
+    return {"score": total, "parse_score": float(np.mean(parse)) if parse else 0.0, "level": int(level),
+            "per_gui": by_gui, "runs": rows}
 
 
 def main(argv=None):
@@ -570,7 +745,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     res = evaluate(load_solution(a.solution), a.guis, a.placements, a.out, not a.no_start, not a.show, seed=a.seed,
                    layout=a.layout, level=a.level)
-    print("\nlevel %d score %.3f  %s" % (res["level"], res["score"], res["per_gui"]))
+    print("\nlevel %d score %.3f (parse %.3f)  %s" % (res["level"], res["score"], res["parse_score"], res["per_gui"]))
     Path(a.out).mkdir(exist_ok=True)
     Path(a.out, "result.json").write_text(json.dumps(res, indent=1))
 

@@ -20,7 +20,7 @@ TEM and a ZEISS **GeminiSEM 500**. Each challenge folder has:
 | [sem_3d_surface](sem_3d_surface/) | GeminiSEM 500 | S2: acquire an image that is **in focus everywhere** on a 3-D surface and keep the focus information as a **height map**. S3: reconstruct a **3-D model** (PLY/OBJ/STL) of fully 3-D specimens (spheres, cubes, a fracture surface, pollen-like particles) from **tilt series**, high tensions and the 4-segment backscatter detector |
 | [tem_hrtem_surrogate](tem_hrtem_surrogate/) (2.5) | TEM twin, 17 multiscale specimens | **Fast physics-aware TEM sample simulation.** Predict the twin's atomic-level image at 660 000× (multislice, 7-45 s) from its fast meso-level image at 530 000×. Scored by the FRC resolution gain over upsampling, on all 17 specimens |
 | [tem_zone_axis](tem_zone_axis/) (3.11) | TEM twin, all 8 particle specimens (demo: MgO cubes ≤ 20 nm) | **Autonomous nanoparticle search and zone-axis alignment** with vendor AutoScript calls only: find a particle, find the eucentric height, tilt to the nearest zone axis in small steps (goniometer backlash), record HRTEM images |
-| [gui_agent](gui_agent/) (3.12) | TEM twin GUIs (300 and 200 kV) and SEM twin GUI in random vendor-like UI layouts; level 2 with floating panels | **Universal agent for GUI instrument control** from screenshots, mouse and keyboard: gun valve, acquire, find a feature, magnification ×2/3/5, beam diameter, focus loop, store with HT and position, carry out a short API-call sequence in the GUI, on windows larger than the screen at varying positions |
+| [gui_agent](gui_agent/) (3.12) | TEM twin GUIs (300 and 200 kV) and SEM twin GUI in random vendor-like UI layouts; level 2 with floating panels | **Universal agent for GUI instrument control** from screenshots, mouse and keyboard: parse the screen into a list of controls (scored against the DOM, the page's Document Object Model), gun valve, acquire, find a feature, magnification ×2/3/5, beam diameter, focus loop, store with HT and position, carry out a short API-call sequence in the GUI, on windows larger than the screen at varying positions |
 | [skill_factory](skill_factory/) (3.13) | TEM twin | **AI skill factory.** An LLM develops LLM-free skills (autofocus, eucentric height, aperture centring, particle search by size and shape, raster-stitch-count) that are scored on unseen seeds |
 
 ## The software behind them
@@ -77,10 +77,12 @@ Every notebook has two parts:
 
 ```sh
 git clone https://github.com/christophys/MLM3_Challenges && cd MLM3_Challenges
+git clone https://github.com/ben-mengz/EDMORE ../EDMORE      # or keep EDMORE next to this repository
+export EDMORE=$PWD/../EDMORE
 pip install -r requirements.txt
-git clone https://github.com/ben-mengz/EDMORE ../EDMORE
-export EDMORE=$PWD/../EDMORE                                   # or keep EDMORE next to this repository
-python -m pytest tests -q                                       # about 50 s
+pip install ../EDMORE/vendor/talos-twin/wheels/*.whl         # AutoScript client for the TEM twin
+playwright install chromium                                  # headless twin pages, the GUI bench (3.12)
+python -m pytest tests -q                                    # about 50 s
 ```
 
 The harnesses import EDMORE's code (`mlm3/edmore.py` finds it):

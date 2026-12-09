@@ -69,8 +69,10 @@ python -m mlm3.zone_axis my_solution.py --seed 2026                             
 
 ```sh
 git clone https://github.com/christophys/MLM3_Challenges && cd MLM3_Challenges
+git clone https://github.com/ben-mengz/EDMORE ../EDMORE      # or set $EDMORE
 pip install -r requirements.txt
-git clone https://github.com/ben-mengz/EDMORE ../EDMORE   # or set $EDMORE
+pip install ../EDMORE/vendor/talos-twin/wheels/*.whl         # AutoScript client for the TEM twin
+playwright install chromium                                  # headless twin pages and the GUI bench
 ```
 
 Everything runs on EDMORE's twins: the TEM twin with its multiscale specimens and free lens control, and the

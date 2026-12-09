@@ -3,7 +3,8 @@
 ML in Microscopy Hackathon 3 (HU Berlin site) · Christoph Koch, Manish Kumar, Meng Zhao and the DT contributors
 
 **Task.** Build an agent that operates a microscope through its graphical user interface only: from screenshots,
-with the mouse and the keyboard, and with no API and no access to the page. It should handle all or most of the
+with the mouse and the keyboard, and with no API and no access to the page's DOM (Document Object Model: the
+browser's tree of the page's elements, which the test uses as ground truth). It should handle all or most of the
 tasks below on any of EDMORE's three twin GUIs.
 
 | GUI | What it is |
@@ -40,6 +41,7 @@ with `--layout jeol` (etc.), but the score is computed with `--layout random`, a
 
 | Function | What the test checks afterwards (through the twin's API) |
 |---|---|
+| `parse_gui(screen, info) -> list` | "parse and simplify": the controls on the screen, from screenshots. Run first, on the GUI as it starts; scored against the DOM, with partial credit (see below) |
 | `open_gun_valve(screen, info)` | TEM: the column valves are open (the test closes them first). SEM: the gun (column chamber) valve is open. |
 | `acquire_image(screen, info)` | one more image in the GUI's acquired-image gallery |
 | `find_feature(screen, info)` | a particle (TEM) or a tin ball / particle (SEM) is in the field of view |
@@ -76,6 +78,30 @@ sem.MoveStage(0.0650147, 0.0649861, 0.0415, 0, 0, 0)
 sem.Grab(0, 0, 1024, 768, 0, "image.tif")
 ```
 
+**Parse and simplify (`parse_gui`).** Before acting, an agent has to know what is on the screen. `parse_gui`
+returns a structured list of the controls it sees, from screenshots alone, each
+
+```python
+{"bbox": [x0, y0, x1, y1],   # screen pixels of the visible part
+ "type": "button",           # button, text_field, slider, checkbox, radio, dropdown, tab, menu_item, link,
+                             # image (the live image, a spectrum), title_bar (window and floating panels)
+ "label": "Acquire"}         # the text on it, or the label of a field; "" for an icon
+```
+
+The test compares the list with the DOM truth (`mlm3.gui_agent.gui_elements`: every control that is visible and
+not covered, clipped to the screen):
+
+- boxes are matched one to one by overlap (intersection over union ≥ 0.5);
+- precision = matched / returned, recall = matched / true, F1 their harmonic mean;
+- among the matched: type accuracy, and label accuracy (case and punctuation ignored, near matches accepted; the
+  tooltip text counts too; icon-only controls are not counted);
+- **score = F1 × (1 + type accuracy + label accuracy) / 3** (`mlm3.gui_agent.score_parse`).
+
+It gives points to agents that see the screen right even when their actions do not work yet, and it shows where an
+agent goes wrong. The parsed list is also useful on its own, e.g. as the input of a planner. For training data,
+`gui_elements(bench)` gives the truth of any screen on the bench: vary the layout, its seed, the level and the
+window placement.
+
 **The screen.**
 
 - The virtual screen is 1600 × 1000 px. Each GUI is a window of 1900 × 1250 px, larger than the screen.
@@ -85,6 +111,8 @@ sem.Grab(0, 0, 1024, 768, 0, "image.tif")
   positions. It has to find the controls, and move or maximise the window and scroll the page to reach them.
 
 **Score.** The fraction of passed tasks per GUI, averaged over the three GUIs; a GUI that is not handled counts 0.
+`parse_gui` counts as one task with its parse score (0 to 1) instead of pass or fail; the test also reports the
+mean parse score on its own (`parse_score`).
 Each GUI is tested in two (or more) window placements, each with its own random layout. Level 1 and level 2 are
 scored separately.
 
@@ -150,10 +178,11 @@ To drive a real desktop (the twin in a normal browser window, or a vendor's soft
 
 - [example.ipynb](example.ipynb) puts the GUIs on the virtual screen in several layouts and at both levels, shows
   the `Screen` calls, and runs the test with the reference below.
-- [reference_dom_solution.py](reference_dom_solution.py) checks the bench only. It reads the page's DOM, which a
-  solution must not do, and shows the expected effect of each function, including moving the window and closing
+- [reference_dom_solution.py](reference_dom_solution.py) checks the bench only. It reads the page's DOM (Document
+  Object Model), which a solution must not do; its `parse_gui` returns the DOM truth itself (score 1); and shows the expected effect of each function, including moving the window and closing
   floating panels at level 2.
-- `mlm3/gui_agent.py` holds the bench (`Bench`, `Screen`), the checks and the test routine.
+- `mlm3/gui_agent.py` holds the bench (`Bench`, `Screen`), the checks, the parse truth and score (`gui_elements`,
+  `score_parse`) and the test routine.
 
 To start the GUIs yourself with EDMORE:
 
@@ -168,8 +197,10 @@ address. For the oversized window, add `--minsize 1900x1250` (TEM) or `?minsize=
 
 ```sh
 git clone https://github.com/christophys/MLM3_Challenges && cd MLM3_Challenges
+git clone https://github.com/ben-mengz/EDMORE ../EDMORE      # or set $EDMORE
 pip install -r requirements.txt
-git clone https://github.com/ben-mengz/EDMORE ../EDMORE   # or set $EDMORE
+pip install ../EDMORE/vendor/talos-twin/wheels/*.whl         # AutoScript client for the TEM twin
+playwright install chromium                                  # headless twin pages and the GUI bench
 ```
 
 Everything runs on EDMORE's twins: the TEM twin with its multiscale specimens and free lens control, and the

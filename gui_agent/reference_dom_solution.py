@@ -243,3 +243,14 @@ def run_api_sequence(screen, info, calls):
         elif "acquire_camera_image" in c or "Grab" in c:
             acquire_image(screen, info)
     screen.wait(1.0 if tem else 2.0)
+
+
+def parse_gui(screen, info):
+    """The DOM truth itself (what the scorer compares with): a perfect parse, for checking the bench only."""
+    from mlm3 import gui_agent as ga
+
+    class _B:                                                 # the parts of a Bench that gui_elements reads
+        page = screen._page
+        frame = staticmethod(lambda: screen._page.frames[1])
+    _B.screen = screen
+    return [dict(bbox=e["bbox"], type=e["type"], label=e["label"]) for e in ga.gui_elements(_B)]
