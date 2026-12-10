@@ -8,8 +8,10 @@ S1  resolution, sampling and dose: deliver one image of gold on carbon with a ta
     Score of a passing image: 1 / (1 + t / 60 s), t = instrument time used from the start (focusing, stigmating
     and test images included); 0 otherwise.
 
-S2  3-D surface: deliver, for the task's field, an image in which every pixel was in focus and the height of every
-    pixel. Pass per pixel if the probe d50 at the WD you report for that pixel is <= the target resolution.
+S2  3-D surface: deliver, for the task's field, an image in which every pixel was in focus, at full resolution, and
+    the height of every pixel. Pass per pixel if the probe d50 at the WD you report for that pixel is <= the target
+    resolution, with an aperture of 20 um or larger: stopping down (15, 10, 7 um) for depth of field gives up
+    resolution, so a run that ends with a smaller aperture scores 0.
     Score = in-focus fraction x 1 / (1 + height RMS error / 100 nm) x 1 / (1 + t / 600 s); with the aBSD a team
     may also use shape-from-shading for the height map (it must calibrate the segment gains first).
 
@@ -105,8 +107,13 @@ def score_s2(session, height_um: np.ndarray, focus_wd_mm: np.ndarray, task: str 
     d_px = np.interp(dfoc, grid, d)
     frac = float(np.mean(d_px <= T["target_nm"]))
     t = S.clock_s
-    return dict(task=task, backend=S.backend, in_focus_fraction=frac, height_rms_nm=rms_nm, time_s=t,
-                score=frac / (1 + rms_nm / 100.0) / (1 + t / 600.0))
+    ap_um = float(S.twin.Get("AP_APERTURESIZE", 0)[1]) * 1e6
+    full_res = ap_um >= 19.5
+    out = dict(task=task, backend=S.backend, in_focus_fraction=frac, height_rms_nm=rms_nm, time_s=t, aperture_um=ap_um,
+               score=float(full_res) * frac / (1 + rms_nm / 100.0) / (1 + t / 600.0))
+    if not full_res:
+        out["note"] = "S2 is scored at full resolution: an aperture of 20 um or larger, not %.0f um" % ap_um
+    return out
 
 
 # ===================================================================================== S3: 3-D model

@@ -397,8 +397,11 @@ Strategies include:
 
 - focus stacking: frames at several working distances, each pixel taken from the frame where it is sharpest; its WD
   gives its height;
-- dynamic focus per region;
-- a smaller aperture for a larger depth of field, at the cost of less current and more time.
+- dynamic focus per region.
+
+The image must be **in focus everywhere and at full resolution**: the task is scored with an aperture of 20 µm or
+larger (a run that ends with the 15, 10 or 7 µm aperture scores 0). Stopping down would widen the depth of field,
+but at the cost of resolution (and current), so it is not a way out here.
 
 **Optional:** select the ZEISS annular **4-segment backscatter detector** (`set_detector("aBSD")`). Its four segments
 see the surface from four directions, so their differences give the surface slopes (shape-from-shading). But each
@@ -416,14 +419,10 @@ All tasks use 2048 × 1536 frames. The target resolution is about twice the pixe
 | S2-d | silk paper | 5 kV | 50 µm (mag 20 000) | 24.5 nm | 50 nm | 7 / 13 / 19 µm | about 60 µm |
 
 **Depth of field is smaller than the structure.** At high magnification the depth of field within the target is
-only 2-5 µm with the large aperture, while the field has 6-9 µm of relief (tin balls) or about 60 µm (paper).
-
-- One frame covers the field only with the smallest aperture, and only on the tin balls. That costs 8 times less
-  current, so a frame takes much longer for the same signal to noise.
-- On the paper, even the smallest aperture is not enough.
-
-Focus stacking, dynamic focus or a smaller aperture is therefore a real trade-off against time and dose. The example
-notebook computes the depth of field by bisection over ±1 mm of defocus.
+only 2-5 µm with the 20 µm aperture, while the field has 6-9 µm of relief (tin balls) or about 60 µm (paper): no
+single frame is in focus everywhere. Focus stacking or dynamic focus is therefore a real trade-off against time and
+dose. The example notebook computes the depth of field by bisection over ±1 mm of defocus; the depth of field of the
+smaller apertures in the table is for comparison only.
 
 **Training data: collected on the (virtual) microscope.** Collecting the training data is part of this project.
 Every specimen seed gives a different, reproducible sample. It covers a whole 12.7 mm stub, with structure from

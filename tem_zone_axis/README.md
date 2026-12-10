@@ -8,9 +8,13 @@ images the twin returns. For any of the twin's particle specimens it must:
 1. find a particle (or crystal region) suitable for HRTEM;
 2. find the eucentric height. The column starts with a hidden eucentric-height error, so the particle walks sideways
    when the stage tilts. Measure the height, or learn it along the way from how the particle walks;
-3. tilt to the closest zone axis, in steps small enough that the particle never leaves the field of view. Expect
-   mechanical backlash: a reversing tilt loses 0.02-0.08°, and a reversing x/y move 7-17 nm;
-4. record HRTEM images of the particle at the zone axis into a folder.
+3. determine the particle's orientation, for example from its diffraction pattern with the beam condensed onto it
+   (nano-beam diffraction), and tilt to the closest zone axis, in steps small enough that the particle never leaves
+   the field of view. Expect mechanical backlash: a reversing tilt loses 0.02-0.08°, and a reversing x/y move
+   7-17 nm;
+4. record HRTEM images of the particle into a folder. The final image must show the particle in the centre of the
+   field, at the zone axis and in focus (near Scherzer defocus);
+5. never over-expose the camera (below).
 
 The specimens are all of the twin's particle examples (`za.SAMPLES`):
 
@@ -31,6 +35,26 @@ instrument's image rotation. That takes about 5.5 GB in the twin, more for large
 needles, Au clusters). Use a machine with 16 GB, and start the twin with `TEM_TWIN_LEAN=1` so that its live page
 never computes atoms in parallel. The small MgO cubes of the demo keep the frames fast (10-20 s).
 
+**Diffraction patterns.** With the beam condensed on one particle (illuminated disc up to 100 nm in radius), the
+twin answers a diffraction acquisition at once with the two-beam (mesoscale) pattern: every reflection of the
+particle as a two-beam (Howie-Whelan) column through its projected thickness, plus the diffuse halo of the
+support (well below a second, also on 4k frames). It then computes the dynamical pattern (multislice through the
+particle's atoms, a few seconds to a minute) in the background, and the next frame with the same beam, position and
+tilt gets it. `twin.diffraction=meso|progressive|dynamical` chooses (default progressive). Wide beams (selected-area
+patterns) stay two-beam.
+
+**Fast mode.** `cfg.get_value("twin.lod=meso")` keeps every image and pattern at the mesoscale level (no atoms, about a
+second per frame), for development; `twin.lod=auto` (default, and in the test) computes atoms from 660 000×.
+`TEM_TWIN_FAST=1` when starting the twin does the same as `twin.lod=meso`.
+
+**Camera safety.** The BM-Ceta must never be over-exposed: the test logs every BM-Ceta frame of the run
+(`twin.camlog`). The twin's camera has 4096 × 4096 native pixels and a full well of 2500 electrons per native pixel and
+frame; `frame_combining` (1, 4 or 18 frames) sums frames, each with its own full well. A frame with saturated pixels
+counts as over-exposed; a dose rate above 1e5 electrons per native pixel and second (a focused beam or the central
+beam of a diffraction pattern) counts as a damage risk. Look at the beam on the fluorescent screen first (Flucam:
+safe for any beam), estimate the dose rate on the BM-Ceta from the screen current and the beam or disc size, and
+choose exposure, frame summing, magnification, camera length, beam stop or illumination accordingly.
+
 **Interface.** A Python file with
 
 ```python
@@ -49,14 +73,20 @@ The test (`python -m mlm3.zone_axis your_solution.py`) prepares each specimen be
 * misorientation θ: the angle between the beam and the nearest zone axis [uvw] with |u|, |v|, |w| ≤ 3 that the
   goniometer can reach;
 * at least one HRTEM image must be written;
-* `score = found × images × max(0, 1 − θ / 10 mrad) / (1 + wall time / 1800 s)`.
+* focus: `max(0, 1 − |Δf − Δf_Scherzer| / 100 nm)` with the twin's true defocus at the end of the run;
+* camera: 0 if any BM-Ceta frame of the run was a damage risk, otherwise 0.5 to the power of the number of
+  over-exposed frames;
+* `score = found × images × max(0, 1 − θ / 10 mrad) × focus × camera / (1 + wall time / 1800 s)`.
+
+The run must end in TEM imaging mode (the test takes a fresh camera frame to find the object at the centre).
 
 The total is the mean over the specimens. Also reported: the eucentric-height error at the start and at the
 end, the tilts, and the zone axis reached.
 
 **Files:**
 * [example.ipynb](example.ipynb): the calls, the particle walk under tilt (from which the eucentric height follows),
-  HRTEM at 660 000× and the scoring.
+  HRTEM at 660 000×, the scoring, and nano-beam diffraction on the particle with a safe exposure. EDMORE's
+  `AutoAligner` (`tem_twin3.autoalign`) uses only AutoScript calls and may be used by solutions.
 * [example_solution.py](example_solution.py): a skeleton that only saves an HRTEM image.
 * `mlm3/zone_axis.py`: preparation, ground truth and the test routine.
 

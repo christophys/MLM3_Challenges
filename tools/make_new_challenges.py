@@ -116,8 +116,15 @@ def generate(description: dict) -> np.ndarray:
 * **The description** (`mlm3.hrtem_desc.describe(...)`): `sample` and its `spec` (with the seed); `frame` (centre,
   pixel, size); `optics` (kV, Cs, Cc, dE, convergence, defocus); `objects`: every particle, grain and defect in the
   frame and a 10 nm margin, with material, shape, size, position, orientation and beam direction; `maps`: class,
-  object id and projected thickness on a 256 × 256 grid; `meso_image`: the twin's fast mesoscale image of the same
-  field (about 1 s). A generator may use any of these.
+  object id and projected thickness at the frame's pixels; `meso_image`: the twin's fast mesoscale image, assembled
+  from the 4 × 4 patches of 256 px.
+* **Patch inputs.** `hd.patch_input(description, i0, j0, size=256)` gives, for any patch (top-left pixel i0, j0 of
+  the frame; patches may overlap or reach beyond the frame), everything the twin's mesoscale model uses for its fast
+  image: the **mesoscale exit wave** (complex, on the twin's computation window around the patch, which includes the
+  lens delocalisation), the incoherent intensity, the projected thickness, class and instance maps, the objects and
+  the optics, plus the mesoscale image itself (`hd.meso_image_from_wave` reproduces it from the wave). This is
+  exactly the content of a training file. A generator may call it for as many patches as it likes, e.g. more than
+  4 × 4 with overlap to avoid boundary artefacts; the calls count towards its time and memory.
 * **Patches welcome, seams not.** A generator may work in patches or per object, at any size, and assemble the
   frame. The joins must not show: the score penalises steps of the error across rows and columns
   (`seam_statistic`).
@@ -133,14 +140,18 @@ def generate(description: dict) -> np.ndarray:
 
   Check of the score: the mesoscale image scores 0; the multislice image with noise 0.93; the multislice image
   with a step in every 256-px patch (seam statistic 98) 0.02.
-* **Training data:** [hpc/](hpc/) generates it on a cluster (SLURM array, 1-5 GB per task, about 60 CPU hours): all 17 specimen
-  types, 20 realisations each, 10 fields each (3400 frames), each frame one HDF5 file with the multislice image,
-  the mesoscale image, the maps and the description (`hpc/read_frame.py`). The twin's multislice runs in 256-px
-  patches, which join without seams (correlation 0.999 with a full-frame render), so the multislice needs 1-2.5 GB instead of
-  4-6 GB. A pre-computed set will be on NOMAD (below).
+* **Training data (pre-computed; no HPC during the hackathon).** One NeXus file (`.nxs`, application definition
+  NXem) per patch of 256 × 256 px: the twin's multislice image of the patch (the target), its mesoscale image, and
+  everything the mesoscale model uses (exit wave, incoherent intensity, projected thickness, class and instance
+  maps, objects with orientations, optics), with the frame id and patch position, so the 16 patches of a frame
+  reassemble it. All 17 specimen types of the TEM twin, 20 realisations each, 10 frames each: 3400 frames, 54 400
+  patches. `mlm3.hrtem_nxs.read_patch(path)` reads one (the notebook shows it). The set is generated beforehand on
+  a cluster with [hpc/](hpc/) and published for download (NOMAD); `hd.patch_input(..., atomic=True)` computes more
+  locally (about 1 s per patch, a few seconds for crystals).
 * **Files:** [baseline_desc_solution.py](baseline_desc_solution.py) returns the mesoscale image (score 0);
-  `mlm3/hrtem_desc.py` has `describe`, `render_truth` (patch-wise multislice), `score_frame`, `test_set` and the
-  test routine.
+  `mlm3/hrtem_desc.py` has `describe`, `patch_input`, `meso_image_from_wave`, `render_truth` (patch-wise
+  multislice), `score_frame`, `test_set` and the test routine; `mlm3/hrtem_nxs.py` reads and writes the training
+  files.
 
 ```sh
 python -m mlm3.hrtem_desc tem_hrtem_surrogate/baseline_desc_solution.py --samples Au_on_holey_carbon   # practice
@@ -243,9 +254,10 @@ cell below runs unchanged on either."""),
     ("code", SETUP),
     ("md", """## Main task: the atomic image from the specimen description
 
-The description of a field lists every object in it (material, shape, size, position, 3-D orientation), coarse
-maps and the optics; it also carries the twin's fast mesoscale image. The target is the twin's multislice image,
-computed here in 256-px patches (seamless, 1-2.5 GB instead of 4-6 GB for the full frame)."""),
+The description of a field lists every object in it (material, shape, size, position, 3-D orientation), maps of
+class and projected thickness and the optics; it also carries the twin's fast mesoscale image. The target is the
+twin's multislice image, computed here in 256-px patches (seamless, 1-2.5 GB instead of 4-6 GB for the full
+frame)."""),
     ("code", r"""
 from mlm3 import hrtem_desc as hd
 rng = np.random.default_rng(1)
@@ -266,12 +278,44 @@ plt.show()
 r = hd.score_frame(desc["meso_image"], truth, desc)     # the baseline: the mesoscale image scores 0
 print({k: (round(v, 3) if isinstance(v, float) else v) for k, v in r.items()})
 """),
-    ("md", """A solution is a file with `generate(description)`; score it with
-`python -m mlm3.hrtem_desc my_solution.py`. Training data for all 17 specimens: `hpc/` (cluster) or
-`hd.describe` + `hd.render_truth` here.
+    ("md", """## A training file and its parts
+
+The training set has one NeXus file (NXem) per 256 × 256 patch. Here one is written from a patch of the frame
+above, read back, and taken apart: the target, the mesoscale image, the mesoscale exit wave (amplitude and phase, on
+the twin's larger computation window), the projected thickness and class maps, and the objects. Files from the
+downloaded set are read the same way (`read_patch(path)`)."""),
+    ("code", r"""
+from mlm3 import hrtem_nxs as nx
+pin = hd.patch_input(desc, 256, 512, atomic=True)               # what a training file holds (about 1-2 s)
+path = ROOT / "tem_hrtem_surrogate" / "example_patch.nxs"
+nx.write_patch(path, pin, desc, frame_id="example_frame")
+p = nx.read_patch(path)
+w = p["wave"]
+print("patch", p["patch"])
+print("exit wave %s on a %.1f nm window (%.4f nm/px); incoherent intensity: %s" % (
+    w["psi"].shape, w["window_n"] * w["window_px_nm"], w["window_px_nm"], w["incoherent"] is not None))
+print("optics: %d kV, Cs %.1f mm, defocus %.1f nm" % (p["optics"]["ht_kv"], p["optics"]["Cs_nm"] / 1e6, p["optics"]["df_nm"]))
+for q in p["objects"]["particles"][:3]:
+    print("  %s %s, %.1f nm, at (%.1f, %.1f) nm, beam along [%.2f %.2f %.2f]" % (
+        q["material"], q["shape"], q["equivalent_diameter_nm"], q["x_nm"], q["y_nm"], *q["beam_direction_uvw"]))
+print("mesoscale image from the wave: max |difference| %.1e" % np.abs(hd.meso_image_from_wave(p) - p["meso_image"]).max())
+fig, ax = plt.subplots(1, 6, figsize=(24, 4.4))
+show = [(p["atomic"], "target: multislice", "gray"), (p["meso_image"], "mesoscale image", "gray"),
+        (np.abs(w["psi"]), "|exit wave| (window)", "gray"), (np.angle(w["psi"]), "phase of the exit wave", "twilight"),
+        (p["maps"]["thickness_nm"], "projected thickness (nm)", "magma"), (p["maps"]["cls"], "class map", "tab10")]
+for a, (im, t, cm) in zip(ax, show):
+    lo, hi = np.percentile(im, [1, 99]) if cm != "tab10" else (0, 9)
+    a.imshow(im, cmap=cm, vmin=lo, vmax=hi); a.set_title(t); a.axis("off")
+plt.show()
+"""),
+    ("md", """A solution is a file with `generate(description)`; it may call `hd.patch_input(description, i0, j0)` for any
+patches (more than 4 × 4, overlapping), and must return the seamless 1024 × 1024 frame. Score it with
+`python -m mlm3.hrtem_desc my_solution.py`.
 
 ## Second track: from the 530 000× image to the 660 000× image"""),
     ("code", r"""
+import gc                                             # free the main track's specimen and arrays first:
+hd._TEMS.clear(); del pin, p, w; gc.collect()          # the twin's atomic level needs several GB
 from mlm3 import hrtem
 BACKEND = "edmore"                                    # option A: the TEM twin in EDMORE; option B: "harness"
 twin = hrtem.source(prefer=BACKEND)
@@ -336,9 +380,13 @@ images the twin returns. For any of the twin's particle specimens it must:
 1. find a particle (or crystal region) suitable for HRTEM;
 2. find the eucentric height. The column starts with a hidden eucentric-height error, so the particle walks sideways
    when the stage tilts. Measure the height, or learn it along the way from how the particle walks;
-3. tilt to the closest zone axis, in steps small enough that the particle never leaves the field of view. Expect
-   mechanical backlash: a reversing tilt loses 0.02-0.08°, and a reversing x/y move 7-17 nm;
-4. record HRTEM images of the particle at the zone axis into a folder.
+3. determine the particle's orientation, for example from its diffraction pattern with the beam condensed onto it
+   (nano-beam diffraction), and tilt to the closest zone axis, in steps small enough that the particle never leaves
+   the field of view. Expect mechanical backlash: a reversing tilt loses 0.02-0.08°, and a reversing x/y move
+   7-17 nm;
+4. record HRTEM images of the particle into a folder. The final image must show the particle in the centre of the
+   field, at the zone axis and in focus (near Scherzer defocus);
+5. never over-expose the camera (below).
 
 The specimens are all of the twin's particle examples (`za.SAMPLES`):
 
@@ -359,6 +407,26 @@ instrument's image rotation. That takes about 5.5 GB in the twin, more for large
 needles, Au clusters). Use a machine with 16 GB, and start the twin with `TEM_TWIN_LEAN=1` so that its live page
 never computes atoms in parallel. The small MgO cubes of the demo keep the frames fast (10-20 s).
 
+**Diffraction patterns.** With the beam condensed on one particle (illuminated disc up to 100 nm in radius), the
+twin answers a diffraction acquisition at once with the two-beam (mesoscale) pattern: every reflection of the
+particle as a two-beam (Howie-Whelan) column through its projected thickness, plus the diffuse halo of the
+support (well below a second, also on 4k frames). It then computes the dynamical pattern (multislice through the
+particle's atoms, a few seconds to a minute) in the background, and the next frame with the same beam, position and
+tilt gets it. `twin.diffraction=meso|progressive|dynamical` chooses (default progressive). Wide beams (selected-area
+patterns) stay two-beam.
+
+**Fast mode.** `cfg.get_value("twin.lod=meso")` keeps every image and pattern at the mesoscale level (no atoms, about a
+second per frame), for development; `twin.lod=auto` (default, and in the test) computes atoms from 660 000×.
+`TEM_TWIN_FAST=1` when starting the twin does the same as `twin.lod=meso`.
+
+**Camera safety.** The BM-Ceta must never be over-exposed: the test logs every BM-Ceta frame of the run
+(`twin.camlog`). The twin's camera has 4096 × 4096 native pixels and a full well of 2500 electrons per native pixel and
+frame; `frame_combining` (1, 4 or 18 frames) sums frames, each with its own full well. A frame with saturated pixels
+counts as over-exposed; a dose rate above 1e5 electrons per native pixel and second (a focused beam or the central
+beam of a diffraction pattern) counts as a damage risk. Look at the beam on the fluorescent screen first (Flucam:
+safe for any beam), estimate the dose rate on the BM-Ceta from the screen current and the beam or disc size, and
+choose exposure, frame summing, magnification, camera length, beam stop or illumination accordingly.
+
 **Interface.** A Python file with
 
 ```python
@@ -377,14 +445,20 @@ The test (`python -m mlm3.zone_axis your_solution.py`) prepares each specimen be
 * misorientation θ: the angle between the beam and the nearest zone axis [uvw] with |u|, |v|, |w| ≤ 3 that the
   goniometer can reach;
 * at least one HRTEM image must be written;
-* `score = found × images × max(0, 1 − θ / 10 mrad) / (1 + wall time / 1800 s)`.
+* focus: `max(0, 1 − |Δf − Δf_Scherzer| / 100 nm)` with the twin's true defocus at the end of the run;
+* camera: 0 if any BM-Ceta frame of the run was a damage risk, otherwise 0.5 to the power of the number of
+  over-exposed frames;
+* `score = found × images × max(0, 1 − θ / 10 mrad) × focus × camera / (1 + wall time / 1800 s)`.
+
+The run must end in TEM imaging mode (the test takes a fresh camera frame to find the object at the centre).
 
 The total is the mean over the specimens. Also reported: the eucentric-height error at the start and at the
 end, the tilts, and the zone axis reached.
 
 **Files:**
 * [example.ipynb](example.ipynb): the calls, the particle walk under tilt (from which the eucentric height follows),
-  HRTEM at 660 000× and the scoring.
+  HRTEM at 660 000×, the scoring, and nano-beam diffraction on the particle with a safe exposure. EDMORE's
+  `AutoAligner` (`tem_twin3.autoalign`) uses only AutoScript calls and may be used by solutions.
 * [example_solution.py](example_solution.py): a skeleton that only saves an HRTEM image.
 * `mlm3/zone_axis.py`: preparation, ground truth and the test routine.
 
@@ -408,6 +482,15 @@ if m is not None:
     p = m.specimen.stage.position
     print("start: x %.2f um, y %.2f um, alpha %.2f deg, beta %.2f deg; hidden eucentric error %.2f um (practice)" % (
         p.x * 1e6, p.y * 1e6, math.degrees(p.a), math.degrees(p.b), truth0["eucentricZ_um"]))
+"""),
+    ("md", """**Fast mode for development.** At 660 000× and above the twin computes atoms (multislice, 10-45 s per frame), and
+a nano-beam diffraction pattern is refined from two-beam to dynamical in the background. During development
+`twin.lod=meso` keeps every image and pattern at the fast mesoscale level (about a second); the test runs with the
+default `twin.lod=auto`."""),
+    ("code", r"""
+FAST = False                                         # True: no atoms anywhere (development)
+if m is not None:
+    print(cfg.get_value("twin.lod=" + ("meso" if FAST else "auto")))
 """),
     ("md", "## Looking for particles at low magnification"),
     ("code", r"""
@@ -488,9 +571,128 @@ elif m is not None:
     lo, hi = np.percentile(im, [1, 99])
     plt.figure(figsize=(5, 5)); plt.imshow(im, cmap="gray", vmin=lo, vmax=hi); plt.title("HRTEM 660 kx"); plt.axis("off"); plt.show()
 """),
-    ("md", "`python -m mlm3.zone_axis my_solution.py` runs all particle specimens with the seeded misalignments; the "
-           "skeleton finds no zone axis, so it scores about 0. The ground-truth helpers (`za.zone_misorientation`, "
-           "`za.object_at_centre`) are for practice and for the test, not for solutions."),
+    ("md", """The skeleton's frame shows what a solution still has to do: the specimen is far from the eucentric height
+(strongly defocused) and not at a zone axis. **The final image of a run must show the particle in the centre of the
+field, at the zone axis and in focus** (near Scherzer defocus): the score counts the centring, the misorientation and
+`focus = max(0, 1 − |Δf − Δf_Scherzer| / 100 nm)`.
+
+## Nano-beam diffraction on the particle
+
+The orientation of one particle comes from its diffraction pattern with the beam condensed onto it. Steps:
+
+1. condense the beam to its crossover (the smallest spot) and put it on the particle with the beam shift. A solution
+   does this from images: the spot on the fluorescent screen (Flucam, safe for any beam) with the specimen at the
+   eucentric height and in focus, the condenser aligned (EDMORE's `AutoAligner`, AutoScript calls only, may be used).
+   This demo takes the short cut of the twin's ground truth of the illuminated disc (`twin.mtruth`, practice only);
+2. in diffraction, measure the size of the central disc on the screen and the screen current, estimate the peak
+   dose rate on the BM-Ceta, and choose exposure and frame summing so that no pixel exceeds half the full well;
+3. acquire. The twin answers at once with the two-beam (mesoscale) pattern and computes the dynamical (multislice)
+   pattern in the background: the next frame with the same beam and tilt gets it.
+
+**The camera must never be over-exposed.** The test logs every BM-Ceta frame (`twin.camlog`); a frame with saturated
+pixels halves the score of the specimen, and a dose rate above the damage limit (1e5 e per native pixel and second
+in the twin) sets it to 0. The BM-Ceta of the twin: 4096 × 4096 native pixels, full well 2500 e per native pixel
+and frame (`frame_combining` 1, 4 or 18 frames per acquisition)."""),
+    ("code", r"""
+from autoscript_tem_microscope_client.structures import Point, CameraAcquisitionSettings
+from autoscript_tem_microscope_client.enumerations import ProjectorMode
+FULL_WELL, DAMAGE = 2500.0, 1e5                     # e per native pixel and frame; e per native pixel and second
+def flu(t=0.05, n=512):                             # the fluorescent screen's camera: safe for any beam
+    return m.acquisition.acquire_camera_image(CameraType.FLUCAM, n, t)
+def blob(a):
+    b = a - np.median(a); mk = b > 0.5 * b.max(); ii, jj = np.nonzero(mk)
+    return ii.mean(), jj.mean(), math.sqrt(mk.sum() / math.pi), float(a.max())
+def beam_truth():                                   # practice only: the illuminated disc on the specimen (nm)
+    flu(0.01)
+    last = json.loads(cfg.get_value("twin.mtruth"))["last"]
+    return np.array(last["centre_nm"], float), float(last["radius_nm"])
+if m is not None:
+    m.detectors.screen.insert(); m.optics.projector_mode = ProjectorMode.DIFFRACTION
+    m.optics.spot_size_index = 9                    # small spot: a beam of a few nm at crossover
+    size = lambda v: (setattr(m.optics, "intensity", float(v)), beam_truth()[1])[1]
+    v0 = min(np.arange(0.40, 0.601, 0.01), key=size)                  # coarse, then fine: the smallest disc
+    v0 = min(np.arange(v0 - 0.01, v0 + 0.0101, 0.001), key=size)
+    v0 = min(np.arange(v0 - 0.001, v0 + 0.00101, 0.0002), key=size)
+    m.optics.intensity = float(v0)
+    target = np.array([q["x_nm"], q["y_nm"]])                         # the cube found above
+    for _ in range(2):                                                # beam shift: 2 x 2 response, then centre
+        c0, r0 = beam_truth(); b0 = m.optics.deflectors.beam_shift; step = 50e-9
+        m.optics.deflectors.beam_shift = Point(b0.x + step, b0.y); c1, _ = beam_truth()
+        m.optics.deflectors.beam_shift = Point(b0.x, b0.y + step); c2, _ = beam_truth()
+        J = np.column_stack([c1 - c0, c2 - c0]) / step
+        dx, dy = np.linalg.solve(J, target - c0)
+        m.optics.deflectors.beam_shift = Point(b0.x + dx, b0.y + dy)
+    c, r = beam_truth()
+    print("crossover at intensity %.4f: a beam of %.1f nm radius, %.1f nm from the cube (%.1f nm)" % (
+        v0, r, np.hypot(*(c - target)), q["size_nm"]["a"]))
+    cl0 = m.optics.camera_length.value.nominal
+    f = flu(0.05); d = f.data.astype(float); _, _, r_flu, _ = blob(d)   # central disc on the screen (Flucam pixels)
+    field0 = f.metadata.binary_result.pixel_size.x * d.shape[0] * 1e3   # mrad across the screen = across the BM-Ceta
+    current = m.detectors.screen.measure_current()                     # A
+    r_nat = r_flu * 4096 / d.shape[0]                                   # disc radius in native BM-Ceta pixels
+    rate0 = current / 1.602e-19 / (math.pi * r_nat ** 2)                # e per native pixel and second, disc centre
+    # a longer camera length spreads the disc (rate ~ 1/CL^2); keep at least 40 mrad across for the Bragg spots
+    cls = sorted(v.nominal for v in m.optics.camera_length.available_values)
+    ok = [c for c in cls if rate0 * (cl0 / c) ** 2 < 0.3 * DAMAGE and field0 * cl0 / c >= 40.0]
+    cl = min(ok, key=lambda c: abs(field0 * cl0 / c - 80.0)) if ok else max(c for c in cls if field0 * cl0 / c >= 40.0)
+    m.optics.camera_length.value = next(v for v in m.optics.camera_length.available_values if v.nominal == cl)
+    rate = rate0 * (cl0 / cl) ** 2
+    frames = 18
+    exposure = float(np.clip(0.5 * FULL_WELL * frames / rate, 0.01, 2.0))
+    print("screen current %.3g nA; at %.0f mm the disc has %.0f native px radius: %.3g e/px/s" % (
+        current * 1e9, cl0 * 1e3, r_nat, rate0))
+    print("-> camera length %.0f mm (%.0f mrad across): %.3g e/px/s (damage limit %.0e); %.2f s in %d frames" % (
+        cl * 1e3, field0 * cl0 / cl, rate, DAMAGE, exposure, frames))
+    assert rate < DAMAGE, "spread the beam or use a smaller spot before the BM-Ceta sees it"
+    m.detectors.screen.retract()
+    settings = CameraAcquisitionSettings(camera_detector=CameraType.BM_CETA, size=1024, exposure_time=exposure,
+                                         frame_combining=frames)
+    pats = []
+    for k in range(3):
+        pats.append((m.acquisition.acquire_camera_image_advanced(settings).data.astype(float),
+                     json.loads(cfg.get_value("twin.mtruth"))["last"].get("model")))
+        if pats[-1][1].startswith("dynamical"):
+            break
+        t0 = time.time()                             # practice: wait for the twin's background computation
+        while time.time() - t0 < 120 and any(json.loads(cfg.get_value("twin.diffraction"))[k_] for k_ in ("busy", "queued")):
+            time.sleep(2)
+    pats = [pats[0], pats[-1]]
+    from scipy.ndimage import median_filter
+    fig, ax = plt.subplots(1, 2, figsize=(11, 5.5))
+    half = 512 * 30.0 / (field0 * cl0 / cl)                            # +-30 mrad around the central disc
+    for a, (pat, model) in zip(ax, pats):
+        sm = median_filter(pat[::4, ::4], 5)
+        i0, j0 = (np.array(np.unravel_index(np.argmax(sm), sm.shape)) * 4)
+        sub = pat[max(0, int(i0 - half)):int(i0 + half), max(0, int(j0 - half)):int(j0 + half)]
+        lo, hi = np.percentile(sub, [5, 99.9])
+        a.imshow(np.log10(np.clip(sub, lo + 1, hi)), cmap="inferno")
+        a.set_title(model + ", ±30 mrad"); a.axis("off")
+    plt.show()
+    last = json.loads(cfg.get_value("twin.mtruth"))["last"]                      # practice: where the beam really is
+    bx, by = last["centre_nm"]
+    near = za.ms.build(sample).truth(bx - 50, by - 50, bx + 50, by + 50)["particles"]
+    if near:
+        q2 = min(near, key=lambda q: math.hypot(q["x_nm"] - bx, q["y_nm"] - by))
+        print("practice: beam radius %.1f nm, %.1f nm from a %s %s of %.1f nm (at zero tilt the beam runs along its [%.2f %.2f %.2f])" % (
+            last["radius_nm"], math.hypot(q2["x_nm"] - bx, q2["y_nm"] - by), q2["material"], q2["shape"],
+            q2["equivalent_diameter_nm"], *q2["beam_direction_uvw"]))
+    frames_log = json.loads(cfg.get_value("twin.camlog"))["frames"]
+    print("BM-Ceta frames so far: %d, over-exposed %d, damage risk %d; these two at %.0f %% of the full well" % (
+        len(frames_log), sum(f["overexposed"] for f in frames_log), sum(f["damage_risk"] for f in frames_log),
+        100 * max(f["full_well_fraction"] for f in frames_log[-2:])))
+    m.optics.projector_mode = ProjectorMode.IMAGING                   # leave the column in imaging
+"""),
+    ("md", """The two-beam pattern (left) has the Bragg spots of the particle's reflections at their positions and with
+two-beam intensities, at once; the dynamical pattern (right, the same multislice as the HRTEM images) adds multiple
+scattering. Index the spots (MgO: rock salt, a = 0.421 nm) to get the beam direction in the crystal, and from it the
+tilt to the nearest zone axis. For a small cube on carbon the spots are weak next to the central disc and the
+diffuse halo of the support: subtract the background, or let the beam stop take the central disc (centre it
+under the stop's tip with the diffraction shift).
+
+`python -m mlm3.zone_axis my_solution.py` runs all particle specimens with the seeded misalignments; the skeleton
+finds no zone axis, so it scores about 0. The ground-truth helpers (`za.zone_misorientation`, `za.object_at_centre`,
+`twin.mtruth`) and the twin's background status (`twin.diffraction`) are for practice and for the test, not for
+solutions."""),
 ]
 
 # ============================================================================================== 3.12

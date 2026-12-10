@@ -19,6 +19,17 @@ height, focus, beam tilt and so on. The function may only use vendor AutoScript 
 
 It returns ``{"images": [paths], ...}`` with anything else it wants to report.
 
+Diffraction: with the beam condensed on one particle (nano-beam diffraction), the twin gives the two-beam
+(mesoscale) pattern at once and replaces it by the dynamical (multislice) pattern as soon as that has been computed in
+the background (``twin.diffraction=progressive``, the default). ``twin.lod=meso`` keeps every computation at the fast
+mesoscale level (no atoms: images, patterns), for development; the test runs with the default levels of detail.
+
+The camera must never be over-exposed. Use the fluorescent screen and its camera (Flucam), the screen current and
+the beam size to estimate the dose rate before the BM-Ceta sees the beam, and choose exposure, frame summing,
+magnification or camera length, beam stop and illumination so that no pixel exceeds the full well. The twin logs
+every BM-Ceta frame (``twin.camlog``): peak electrons per native pixel and frame against the full well
+(2500 e in the twin), and the peak dose rate against the damage limit (1e5 e per native pixel and second).
+
 Scoring (``evaluate``) per specimen, with the twin's ground truth:
 
 * ``found``: after the run, the object nearest to the centre of a fresh camera frame (at the run's last
@@ -27,7 +38,10 @@ Scoring (``evaluate``) per specimen, with the twin's ground truth:
 * ``misorientation``: the angle between the beam and the nearest zone axis [uvw] with |u|, |v|, |w| <= 3 that the
   goniometer can reach (alpha within ±70 deg, beta within ±30 deg), in mrad;
 * ``images``: at least one HRTEM image saved (pixel size <= 0.2 nm, as written by the run);
-* score = found × images × max(0, 1 - misorientation / 10 mrad) / (1 + wall time / 1800 s).
+* ``focus``: max(0, 1 - |defocus - Scherzer defocus| / 100 nm) at the end of the run (true defocus of the twin);
+* ``camera``: 0 if any BM-Ceta frame of the run exceeded the damage limit, otherwise 0.5 ** (number of over-exposed
+  frames, i.e. frames with saturated pixels);
+* score = found × images × max(0, 1 - misorientation / 10 mrad) × focus × camera / (1 + wall time / 1800 s).
 
 The total is the mean over the specimens; a specimen that is not attempted scores 0.
 """
@@ -79,6 +93,17 @@ def prepare(m, sample, seed):
     cfg.get_value("twin.randomize=%d" % seed)
     m.vacuum.column_valves.open()
     m.optics.unblank()
+    from autoscript_tem_microscope_client.enumerations import ProjectorMode
+    m.optics.projector_mode = ProjectorMode.IMAGING              # a clean start: imaging, beam stop out, screen up
+    m.optics.beam_stopper.retract()
+    m.detectors.screen.retract()
+    from autoscript_tem_microscope_client.structures import Point
+    m.optics.deflectors.beam_shift = Point(0.0, 0.0)            # the user settings of a previous run
+    m.optics.spot_size_index = 3
+    m.optics.intensity = 0.75
+    c2 = m.optics.aperture_mechanisms.get_mechanism("C2")
+    c2.aperture = next(a for a in c2.apertures if a.name == "150")
+    cfg.get_value("twin.camlog=reset")                       # the run's camera frames are scored (camera safety)
     rng = np.random.default_rng(seed)
     r, th = 2000e-9 * math.sqrt(rng.uniform()), rng.uniform(0, 2 * math.pi)
     a0, b0 = rng.uniform(2, 6) * rng.choice([-1, 1]), rng.uniform(1, 4) * rng.choice([-1, 1])     # mounted off-axis
@@ -110,7 +135,7 @@ def object_at_centre(m, sample):
     cfg = m.service.autoscript.server.configuration
     m.acquisition.acquire_camera_image(CameraType.BM_CETA, 512, 0.1)
     last = json.loads(cfg.get_value("twin.mtruth")).get("last") or {}
-    if not last:
+    if not last or last.get("kind") != "image":              # the run must end in TEM imaging
         return None, None
     cx, cy = last["centre_nm"]
     field = last["field_nm"]
@@ -133,16 +158,35 @@ def object_at_centre(m, sample):
     return dict(R=R, structure=st, info=info), d / field
 
 
+def camera_safety(m):
+    """(factor, over-exposed frames, damage-risk frames) of the BM-Ceta frames since the last twin.camlog=reset."""
+    log = json.loads(m.service.autoscript.server.configuration.get_value("twin.camlog"))
+    over = sum(1 for f in log["frames"] if f.get("overexposed"))
+    damage = sum(1 for f in log["frames"] if f.get("damage_risk"))
+    return (0.0 if damage else 0.5 ** over), over, damage
+
+
+def focus_factor(m):
+    """max(0, 1 - |defocus - Scherzer| / 100 nm) from the twin's truth: (factor, defocus error in nm)."""
+    t = json.loads(m.service.autoscript.server.configuration.get_value("twin.metrics"))
+    err = float(t.get("defocus_nm", 0.0)) - float(t.get("scherzer_nm", 0.0))
+    return max(0.0, 1.0 - abs(err) / 100.0), err
+
+
 def score_sample(m, sample, result, seconds):
     a = math.degrees(m.specimen.stage.position.a)
     b = math.degrees(m.specimen.stage.position.b)
+    cam, n_over, n_damage = camera_safety(m)                 # before the scoring's own frame
+    foc, df_err = focus_factor(m)
     obj, dist = object_at_centre(m, sample)
     found = obj is not None and dist is not None and dist <= 0.25
     mis, uvw = zone_misorientation(obj["R"], obj["structure"], a, b) if obj else (None, None)
     imgs = [p for p in (result or {}).get("images", []) if Path(p).is_file()]
-    s = float(found and imgs and mis is not None) * max(0.0, 1 - (mis or 1e9) / 10.0) / (1 + seconds / 1800.0)
+    s = float(found and imgs and mis is not None) * max(0.0, 1 - (mis or 1e9) / 10.0) * foc * cam / (1 + seconds / 1800.0)
     return dict(sample=sample, found=bool(found), centre_offset_fraction=dist, misorientation_mrad=mis,
-                zone_axis=uvw, alpha_deg=a, beta_deg=b, n_images=len(imgs), seconds=round(seconds, 1), score=s)
+                zone_axis=uvw, alpha_deg=a, beta_deg=b, n_images=len(imgs), defocus_error_nm=round(df_err, 1),
+                focus=round(foc, 3), overexposed_frames=n_over, damage_risk_frames=n_damage, camera=cam,
+                seconds=round(seconds, 1), score=s)
 
 
 def load_solution(path):

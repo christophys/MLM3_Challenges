@@ -61,7 +61,7 @@ FIELD_660KX_NM = 89.5404
 PX_NM = FIELD_660KX_NM / N                         # 0.0874 nm: the 660 000x frame (first atomic magnification)
 TRUTH_PATCH = 256                                  # px per patch of the reference multislice (memory)
 TWIN_FIELD_NM = FIELD_660KX_NM                     # fixed field of the twin's optics for every patch (textures)
-MAP_BIN = 4                                        # maps at n / 4
+MAP_BIN = 1                                        # maps at the frame's pixels
 MARGIN_NM = 10.0                                   # objects listed beyond the frame
 KV, CS_MM, ALPHA_MRAD, CC_MM, DE_EV = 300, 1.2, 0.2, 1.4, 0.8
 
@@ -70,6 +70,20 @@ def _tem(spec, kv=KV, cs_mm=CS_MM, defocus_nm=None):
     t = ms.VirtualTEM(ms.build(spec), kv=kv, Cs_mm=cs_mm, alpha_mrad=ALPHA_MRAD, Cc_mm=CC_MM, dE_eV=DE_EV)
     t.field_nm = TWIN_FIELD_NM
     t.defocus_nm = t.scherzer() if defocus_nm is None else float(defocus_nm)
+    return t
+
+
+_TEMS = {}
+
+
+def _tem_for(desc):
+    """The virtual TEM of a description (cached: building a specimen takes a moment)."""
+    o = desc["optics"]
+    key = json.dumps([desc["spec"], o["kv"], o["cs_mm"], o["defocus_nm"]], sort_keys=True)
+    t = _TEMS.get(key)
+    if t is None:
+        _TEMS.clear()
+        t = _TEMS[key] = _tem(desc["spec"], o["kv"], o["cs_mm"], o["defocus_nm"])
     return t
 
 
@@ -92,36 +106,124 @@ def _jsonable(o):
     return o
 
 
-def describe(sample, x_nm, y_nm, n=N, px_nm=PX_NM, specimen_seed=None, kv=KV, cs_mm=CS_MM, defocus_nm=None,
-             meso=True):
-    """The description of a frame: what a generator may use (see the module docstring)."""
+def frame_description(sample, x_nm, y_nm, n=N, px_nm=PX_NM, specimen_seed=None, kv=KV, cs_mm=CS_MM, defocus_nm=None):
+    """The frame without maps and images: sample, spec (with seed), frame geometry, optics, objects."""
     spec = _spec(sample, specimen_seed)
     t = _tem(spec, kv, cs_mm, defocus_nm)
     f = n * px_nm
     h = f / 2 + MARGIN_NM
     objects = t.specimen.truth(x_nm - h, y_nm - h, x_nm + h, y_nm + h)
-    t.move_to(x_nm, y_nm)
-    nm_ = n // MAP_BIN
-    m = t.image(n=nm_, field_nm=f, lod="meso", truth=True)
     out = dict(sample=sample if isinstance(sample, str) else spec.get("name"), spec=spec,
                frame=dict(x_nm=float(x_nm), y_nm=float(y_nm), n=int(n), px_nm=float(px_nm), field_nm=float(f),
                           rows="towards -y", map_bin=MAP_BIN),
                optics=dict(kv=kv, cs_mm=cs_mm, cc_mm=CC_MM, dE_eV=DE_EV, alpha_mrad=ALPHA_MRAD,
                            defocus_nm=float(t.defocus_nm), objective_aperture=None),
-               objects=_jsonable(objects),
-               maps=dict(cls=np.asarray(m["labels"], np.uint8), instance=np.asarray(m["instance"], np.int32),
-                         thickness_nm=np.asarray(m["thickness_nm"], np.float32)))
-    if meso:
+               objects=_jsonable(objects))
+    _TEMS.clear()
+    _TEMS[json.dumps([spec, kv, cs_mm, out["optics"]["defocus_nm"]], sort_keys=True)] = t
+    return out
+
+
+def patch_centre(desc, i0, j0, size=TRUTH_PATCH):
+    """Specimen coordinates (nm) of the centre of the size × size patch whose top-left pixel is (i0, j0) of the frame
+    (rows towards -y). Patches may lie anywhere, overlap, or reach beyond the frame."""
+    fr = desc["frame"]
+    n, px = fr["n"], fr["px_nm"]
+    return fr["x_nm"] + (j0 + size / 2 - n / 2) * px, fr["y_nm"] - (i0 + size / 2 - n / 2) * px
+
+
+def patch_input(desc, i0, j0, size=TRUTH_PATCH, atomic=False):
+    """Everything the twin's mesoscale model uses for the fast image of one patch, and that image:
+
+    * ``patch``: i0, j0, size, centre (nm), pixel (nm);
+    * ``meso_image`` (size × size): the mesoscale image of the patch (relative intensity, vacuum = 1);
+    * ``wave``: the mesoscale exit wave ``psi`` (complex64, window_n × window_n) on the twin's computation window
+      around the patch (pixel ``window_px_nm``, rows towards -y like the images, centred on the patch centre; the
+      window is larger than the patch by the lens delocalisation), the ``incoherent`` intensity added after the lens
+      (unresolved diffracted beams; None if there is none) and the specimen's ``height_gradient`` (tilt);
+      ``meso_image_from_wave`` turns them into ``meso_image``;
+    * ``maps`` (size × size): class, instance id, projected thickness (nm);
+    * ``objects``: particles, grains and defects in the patch and a 10 nm margin;
+    * ``optics``: the twin's optics dict of the computation;
+    * ``atomic`` (only with atomic=True): the twin's multislice image of the patch, the training target.
+
+    The test calls nothing else of the twin: a generator may call patch_input for any patches it likes (more than
+    4 × 4, overlapping), and pays for it in its own time."""
+    from tem_twin3.multiscale.wave import Window  # noqa: F401
+    t = _tem_for(desc)
+    px = desc["frame"]["px_nm"]
+    cx, cy = patch_centre(desc, i0, j0, size)
+    t.move_to(cx, cy)
+    t0 = time.time()
+    r = t.image(n=size, field_nm=size * px, lod="meso", truth=True)
+    eng = t.engine
+    ctx, win = eng.last["ctx"], eng.last["window"]
+    w = next(v[0] for v in reversed(list(eng._waves.values())) if v[1] is ctx)
+    inc = w.get("inc")
+    zg = ctx.height_gradient()
+    h = size / 2 * px + MARGIN_NM
+    out = dict(patch=dict(i0=int(i0), j0=int(j0), size=int(size), x_nm=float(cx), y_nm=float(cy), px_nm=float(px)),
+               meso_image=np.asarray(r["image"], np.float32),
+               wave=dict(psi=np.ascontiguousarray(np.asarray(w["psi"], np.complex64)[::-1]),
+                         incoherent=None if inc is None else np.ascontiguousarray(np.asarray(inc, np.float32)[::-1]),
+                         window_n=int(win.n), window_px_nm=float(win.d), height_gradient=[float(zg[0]), float(zg[1])],
+                         rows="towards -y", centre_nm=[float(cx), float(cy)]),
+               maps=dict(cls=np.asarray(r["labels"], np.uint8), instance=np.asarray(r["instance"], np.int32),
+                         thickness_nm=np.asarray(r["thickness_nm"], np.float32)),
+               objects=_jsonable(t.specimen.truth(cx - h, cy - h, cx + h, cy + h)),
+               optics=_jsonable(t.optics()), meso_seconds=round(time.time() - t0, 3))
+    if atomic:
         t0 = time.time()
-        out["meso_image"] = np.asarray(t.image(n=n, field_nm=f, lod="meso", truth=False)["image"], np.float32)
+        out["atomic"] = np.asarray(t.image(n=size, field_nm=size * px, lod="atomic", truth=False)["image"], np.float32)
+        out["multislice_seconds"] = round(time.time() - t0, 3)
+    return out
+
+
+def meso_image_from_wave(pin):
+    """The mesoscale image of a patch from its exit wave (patch_input()["wave"]) and optics: the twin's objective lens
+    (CTF with partial coherence and the defocus gradient of a tilted specimen), incoherent intensity added, sampled
+    on the patch pixels. Reproduces patch_input()["meso_image"]."""
+    from tem_twin3.multiscale.engine import _bilinear, _box
+    from tem_twin3.multiscale.wave import Window, ctf_image_tilted
+    wv, P = pin["wave"], pin["patch"]
+    win = Window(0.0, 0.0, wv["window_n"], wv["window_px_nm"])
+    psi = np.asarray(wv["psi"])[::-1]                         # back to the twin's rows (towards +y)
+    inc = None if wv.get("incoherent") is None else np.asarray(wv["incoherent"])[::-1]
+    I = ctf_image_tilted(psi, win, pin["optics"], inc, tuple(wv["height_gradient"]))
+    n, px = P["size"], P["px_nm"]
+    c = (np.arange(n) - (n - 1) / 2) * px
+    SX, SY = np.meshgrid(c, -c)
+    x0 = -(win.n - 1) / 2 * win.d
+    return _bilinear(_box(I, px / win.d), (SX - x0) / win.d, (SY - x0) / win.d).astype(np.float32)
+
+
+def describe(sample, x_nm, y_nm, n=N, px_nm=PX_NM, specimen_seed=None, kv=KV, cs_mm=CS_MM, defocus_nm=None,
+             meso=True, patch=TRUTH_PATCH):
+    """The description of a frame: what a generator receives (see the module docstring). The maps and the mesoscale
+    image are those of the 4 × 4 patches of TRUTH_PATCH px (patch_input), as in the training data."""
+    out = frame_description(sample, x_nm, y_nm, n, px_nm, specimen_seed, kv, cs_mm, defocus_nm)
+    cls = np.zeros((n, n), np.uint8)
+    inst = np.zeros((n, n), np.int32)
+    thick = np.zeros((n, n), np.float32)
+    img = np.zeros((n, n), np.float32)
+    t0 = time.time()
+    for i0 in range(0, n, patch):
+        for j0 in range(0, n, patch):
+            p = patch_input(out, i0, j0, patch)
+            sl = (slice(i0, i0 + patch), slice(j0, j0 + patch))
+            cls[sl], inst[sl], thick[sl] = p["maps"]["cls"], p["maps"]["instance"], p["maps"]["thickness_nm"]
+            img[sl] = p["meso_image"]
+    out["maps"] = dict(cls=cls, instance=inst, thickness_nm=thick)
+    if meso:
+        out["meso_image"] = img
         out["meso_seconds"] = round(time.time() - t0, 3)
     return out
 
 
 def render_truth(desc, patch=TRUTH_PATCH):
     """The twin's multislice image of the described frame, computed patch by patch (low memory, seamless)."""
-    fr, o = desc["frame"], desc["optics"]
-    t = _tem(desc["spec"], o["kv"], o["cs_mm"], o["defocus_nm"])
+    fr = desc["frame"]
+    t = _tem_for(desc)
     n, px = fr["n"], fr["px_nm"]
     p = min(int(patch), n)
     out = np.zeros((n, n), np.float32)
@@ -168,7 +270,7 @@ def resolution(pred, truth, px_nm, threshold=0.5):
 def k_max(desc):
     from tem_twin3.multiscale.wave import information_limit
     o = desc["optics"]
-    t = _tem(desc["spec"], o["kv"], o["cs_mm"], o["defocus_nm"])
+    t = _tem_for(desc)
     return min(0.5 / desc["frame"]["px_nm"], information_limit(t.optics()))
 
 

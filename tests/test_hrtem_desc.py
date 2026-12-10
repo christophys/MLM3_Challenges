@@ -18,7 +18,7 @@ def test_description(frame):
     p = desc["objects"]["particles"][0]
     for k in ("material", "shape", "x_nm", "y_nm", "orientation_matrix"):
         assert k in p
-    assert desc["maps"]["cls"].shape == (128, 128)
+    assert desc["maps"]["cls"].shape == (512, 512)
     assert truth.shape == desc["meso_image"].shape == (512, 512)
 
 
@@ -42,3 +42,17 @@ def test_score(frame):
             stepped[i:i + 128, j:j + 128] += rng.uniform(-0.1, 0.1)
     r = hd.score_frame(stepped, truth, desc)
     assert r["seam_statistic"] > 10 and r["score"] < 0.3
+
+
+def test_patch_input_and_nxs(frame, tmp_path):
+    desc, truth = frame
+    p = hd.patch_input(desc, 128, 256, atomic=True)
+    assert p["atomic"].shape == p["meso_image"].shape == (256, 256)
+    assert np.abs(hd.meso_image_from_wave(p) - p["meso_image"]).max() < 1e-4
+    assert np.corrcoef(p["atomic"].ravel(), truth[128:384, 256:512].ravel())[0, 1] > 0.99
+    nx = pytest.importorskip("mlm3.hrtem_nxs")
+    pytest.importorskip("h5py")
+    nx.write_patch(tmp_path / "p.nxs", p, desc, "test_frame")
+    q = nx.read_patch(tmp_path / "p.nxs")
+    assert np.array_equal(q["atomic"], p["atomic"]) and np.array_equal(q["wave"]["psi"], p["wave"]["psi"])
+    assert q["patch"]["i0"] == 128 and q["objects"] == p["objects"]

@@ -30,8 +30,15 @@ def generate(description: dict) -> np.ndarray:
 * **The description** (`mlm3.hrtem_desc.describe(...)`): `sample` and its `spec` (with the seed); `frame` (centre,
   pixel, size); `optics` (kV, Cs, Cc, dE, convergence, defocus); `objects`: every particle, grain and defect in the
   frame and a 10 nm margin, with material, shape, size, position, orientation and beam direction; `maps`: class,
-  object id and projected thickness on a 256 × 256 grid; `meso_image`: the twin's fast mesoscale image of the same
-  field (about 1 s). A generator may use any of these.
+  object id and projected thickness at the frame's pixels; `meso_image`: the twin's fast mesoscale image, assembled
+  from the 4 × 4 patches of 256 px.
+* **Patch inputs.** `hd.patch_input(description, i0, j0, size=256)` gives, for any patch (top-left pixel i0, j0 of
+  the frame; patches may overlap or reach beyond the frame), everything the twin's mesoscale model uses for its fast
+  image: the **mesoscale exit wave** (complex, on the twin's computation window around the patch, which includes the
+  lens delocalisation), the incoherent intensity, the projected thickness, class and instance maps, the objects and
+  the optics, plus the mesoscale image itself (`hd.meso_image_from_wave` reproduces it from the wave). This is
+  exactly the content of a training file. A generator may call it for as many patches as it likes, e.g. more than
+  4 × 4 with overlap to avoid boundary artefacts; the calls count towards its time and memory.
 * **Patches welcome, seams not.** A generator may work in patches or per object, at any size, and assemble the
   frame. The joins must not show: the score penalises steps of the error across rows and columns
   (`seam_statistic`).
@@ -47,14 +54,18 @@ def generate(description: dict) -> np.ndarray:
 
   Check of the score: the mesoscale image scores 0; the multislice image with noise 0.93; the multislice image
   with a step in every 256-px patch (seam statistic 98) 0.02.
-* **Training data:** [hpc/](hpc/) generates it on a cluster (SLURM array, 1-5 GB per task, about 60 CPU hours): all 17 specimen
-  types, 20 realisations each, 10 fields each (3400 frames), each frame one HDF5 file with the multislice image,
-  the mesoscale image, the maps and the description (`hpc/read_frame.py`). The twin's multislice runs in 256-px
-  patches, which join without seams (correlation 0.999 with a full-frame render), so the multislice needs 1-2.5 GB instead of
-  4-6 GB. A pre-computed set will be on NOMAD (below).
+* **Training data (pre-computed; no HPC during the hackathon).** One NeXus file (`.nxs`, application definition
+  NXem) per patch of 256 × 256 px: the twin's multislice image of the patch (the target), its mesoscale image, and
+  everything the mesoscale model uses (exit wave, incoherent intensity, projected thickness, class and instance
+  maps, objects with orientations, optics), with the frame id and patch position, so the 16 patches of a frame
+  reassemble it. All 17 specimen types of the TEM twin, 20 realisations each, 10 frames each: 3400 frames, 54 400
+  patches. `mlm3.hrtem_nxs.read_patch(path)` reads one (the notebook shows it). The set is generated beforehand on
+  a cluster with [hpc/](hpc/) and published for download (NOMAD); `hd.patch_input(..., atomic=True)` computes more
+  locally (about 1 s per patch, a few seconds for crystals).
 * **Files:** [baseline_desc_solution.py](baseline_desc_solution.py) returns the mesoscale image (score 0);
-  `mlm3/hrtem_desc.py` has `describe`, `render_truth` (patch-wise multislice), `score_frame`, `test_set` and the
-  test routine.
+  `mlm3/hrtem_desc.py` has `describe`, `patch_input`, `meso_image_from_wave`, `render_truth` (patch-wise
+  multislice), `score_frame`, `test_set` and the test routine; `mlm3/hrtem_nxs.py` reads and writes the training
+  files.
 
 ```sh
 python -m mlm3.hrtem_desc tem_hrtem_surrogate/baseline_desc_solution.py --samples Au_on_holey_carbon   # practice

@@ -160,7 +160,8 @@ im = ax[1].imshow(h_um); ax[1].set_title("height (truth, um)"); ax[1].axis("off"
 plt.show()
 """),
         ("md", "**Depth of field against aperture**: the range of defocus within the target resolution, and the "
-               "current you pay for it (bisection over ±1 mm of defocus with the column model, `TwinColumn`)."),
+               "current you pay for it (bisection over ±1 mm of defocus with the column model, `TwinColumn`)."
+               " For comparison only: S2 is scored at full resolution, with an aperture of 20 µm or larger, so the depth of field of the 20 µm aperture is what a focus stack has to cover."),
         ("code", r"""
 def dof_um(ap, target_nm, zmax=1e-3):
     total = 0.0
