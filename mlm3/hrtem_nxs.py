@@ -204,6 +204,12 @@ def download(url, path, timeout=120):
             if not b:
                 break
             f.write(b)
+    with open(tmp, "rb") as f:
+        head = f.read(8)
+    if head != b"\x89HDF\r\n\x1a\n":                    # a NeXus file is HDF5; anything else is e.g. a web page
+        tmp.unlink()
+        raise IOError("%s did not return an HDF5/NeXus file (starts with %r): download it in the NOMAD file "
+                      "browser instead, or use the file's raw download link" % (url, head))
     tmp.replace(path)
     return path
 

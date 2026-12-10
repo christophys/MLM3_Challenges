@@ -321,12 +321,12 @@ one folder per specimen type, e.g.
 A file name tells the patch: `<sample>_s<seed>_f<frame>_<kV>kV_p<i0>_<j0>.nxs`, with `i0`, `j0` the first row and column
 of the 256 × 256 patch in its 1024 × 1024 frame; the 16 patches of a frame share everything up to `_p`.
 
-Download a file in the NOMAD file browser (or copy its download link into `URL` below) and put it into
-`tem_hrtem_surrogate/data/`. The cell opens one patch of Fe₂O₃/FeO core-shell particles, shows the file's NeXus layout,
+A file's direct link is the folder's address plus the file name. The cell downloads one patch into
+`tem_hrtem_surrogate/data/` (unless it is already there; `nx.download` checks that it got a NeXus/HDF5 file), opens one patch of Fe₂O₃/FeO core-shell particles, shows the file's NeXus layout,
 and extracts every kind of information it holds."""),
     ("code", r"""
 NAME = "FeOx_core_shell_s03027_f000_300kV_p0512_0256.nxs"       # from the FeOx_core_shell folder on NOMAD
-URL = ""                                                          # or paste the file's direct download link here
+URL = nx.NOMAD_FILES + "/FeOx_core_shell/" + NAME                  # its direct link (fetched if not in data/)
 local = ROOT / "tem_hrtem_surrogate" / "data" / NAME
 if not local.exists() and URL:
     nx.download(URL, local)
