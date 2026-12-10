@@ -122,9 +122,9 @@ S3_TASKS = {
     "S3-a": dict(specimen="spheres", roi_um=2.0, tau_nm=15.0),     # 190 nm silica spheres, 1-2 layers
     "S3-b": dict(specimen="cubes", roi_um=25.0, tau_nm=150.0),     # MgO / Cu2O cubes, 1-8 um, piled
     "S3-c": dict(specimen="fracture", roi_um=10.0, tau_nm=80.0),   # alumina fracture surface, 1-4 um grains
-    "S3-d": dict(specimen="pollen", roi_um=3.0, tau_nm=20.0),      # raspberry particles, 0.5-0.9 um, 50 nm bumps
+    "S3-d": dict(specimen="pollen", roi_um=3.0, tau_nm=20.0),      # spheres of 0.5-0.9 um carrying 50 nm spheres
 }
-_TRUTH_CACHE = Path.home() / ".cache" / "mlm3_s3_truth"
+_TRUTH_CACHE = Path.home() / ".cache" / "mlm3_s3_truth" / "v2"      # v2: solid models, multiscale texture
 
 
 def s3_truth(session, task: str = None, allow=False):

@@ -724,7 +724,7 @@ print("view_to_roi against truth at 30°: median error %.1f nm" % (np.median(np.
 **Surface sensitivity of the high tension.** The information depth of backscattered electrons grows with the high
 tension (0.15 × the Kanaya-Okayama range per layer). At 1 kV the aBSD sum shows the surface and its coating; at 20 kV
 it also shows what lies beneath: gold cores in the silica spheres (`S3-a`), ZrO2 inclusions in the alumina grains
-(`S3-c`), the polystyrene core under the silica bumps (`S3-d`). The low-kV probe is larger.
+(`S3-c`), the polystyrene core under the small silica spheres (`S3-d`). The low-kV probe is larger.
 """),
         ("code", r"""
 goto(0); wd = sem.get_wd()

@@ -131,7 +131,10 @@ class GeminiSEM:
         """Acceleration voltage (kV, 0.02-30). Takes 3.7 s (measured)."""
         kv = float(np.clip(kv, *CAL["eht_kv"]))
         if kv != self.eht_kv:
-            self.eht_kv = kv
+            wd = self.wd_focus_mm()                     # SmartSEM rescales the lenses with the high tension: the
+            self.eht_kv = kv                            # focus (WD) stays where it was
+            p = self.col.probe(self.eht_kv, self.cond, self.aperture, self.high_current, 5.0)
+            self.obj = 1.0 + (wd - self._focus_offset_mm - 5.0) / (p["dz_dexc"] * 1e3)
             self._tick(SEMCAL["kv_change_s"], "eht %.3g kV" % kv)
         return self.eht_kv
 

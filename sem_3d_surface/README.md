@@ -96,9 +96,9 @@ histograms, a polycrystalline fracture surface at 5 µm and 2 µm scale bars, ra
 | Task | Specimen | Region of interest | τ | What it is |
 |---|---|---|---|---|
 | S3-a | `spheres` | 2 µm | 15 nm | SiO2 spheres, 120-300 nm, in hexagonal domains with vacancies, a partial second layer in the hollows; 15 % have a gold core |
-| S3-b | `cubes` | 25 µm | 150 nm | MgO cubes, 1-8 µm (lognormal), corner-truncated, flat or tumbled, piled; 8 % Cu2O |
+| S3-b | `cubes` | 25 µm | 150 nm | MgO cubes, 1-8 µm (lognormal), flat or tumbled, piled; 8 % Cu2O |
 | S3-c | `fracture` | 10 µm | 80 nm | fracture surface of polycrystalline Al2O3: grains of 1-4 µm, intergranular facets, cleaved and pulled-out grains, buried ZrO2 inclusions, ZrO2 particles on the facets |
-| S3-d | `pollen` | 3 µm | 20 nm | polystyrene spheres, 0.5-0.9 µm, covered with ~50 nm silica bumps and 4 nm AuPd |
+| S3-d | `pollen` | 3 µm | 20 nm | polystyrene spheres, 0.5-0.9 µm, covered with ~50 nm silica spheres and 4 nm AuPd |
 
 ```python
 s = open_session("S3-c", seed=3)       # the stage starts at the centre of the region of interest, at 0° tilt
@@ -107,9 +107,13 @@ s.goto_region(tilt_deg, rot_deg)       # back to the region after a tilt / rotat
 ```
 
 **The specimens are fully 3-D.** The beam is cast through the scene, so a tilted view shows the sides of the
-spheres, cubes and grains, what hides behind them, and the larger range of depth along the tilted surface. Every
-surface carries fine texture (roughness, grains) for judging focus, and it blurs out of focus like the rest: each
-pixel is blurred at its own defocus.
+spheres, cubes and grains, what hides behind them, and the larger range of depth along the tilted surface. The
+twin's models are solid objects: round particles are full spheres (the tin balls of S2 too), the paper's fibres are
+cylinders, the cubes are cubes, and the pollen-like particles are nearly perfect spheres carrying nearly perfect
+smaller spheres. A reconstruction can only recover what the beam sees, and it is scored only on that (the truth is
+the surface seen from tilts of 0, 30 and 60° and 8 rotations). Every surface carries a multiscale texture for judging
+focus: fine roughness from 2 pixels upwards mixed with a few larger bumps and pits (about 1/8 and 1/25 of the
+object), and it blurs out of focus like the rest: each pixel is blurred at its own defocus.
 
 **Stage tilt and rotation** (`MoveStage(x, y, z, t, r)`, tilt −4 … 70°) pivot about the centre of the stub surface,
 the stub's centre on the holder (`s.pivot_mm()`). The region of interest is 0.2-1 mm from that pivot, so it moves
