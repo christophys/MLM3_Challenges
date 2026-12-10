@@ -145,9 +145,12 @@ def generate(description: dict) -> np.ndarray:
   everything the mesoscale model uses (exit wave, incoherent intensity, projected thickness, class and instance
   maps, objects with orientations, optics), with the frame id and patch position, so the 16 patches of a frame
   reassemble it. All 17 specimen types of the TEM twin, 20 realisations each, 10 frames each: 3400 frames, 54 400
-  patches. `mlm3.hrtem_nxs.read_patch(path)` reads one (the notebook shows it). The set is generated beforehand on
-  a cluster with [hpc/](hpc/) and published for download (NOMAD); `hd.patch_input(..., atomic=True)` computes more
-  locally (about 1 s per patch, a few seconds for crystals).
+  patches. **Download:** the set is in the NOMAD repository of HU Berlin,
+  [nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A/files](https://nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A/files),
+  one folder per specimen type (e.g. [FeOx_core_shell](https://nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A/files/FeOx_core_shell));
+  `mlm3.hrtem_nxs.read_patch(path)` reads a file, and the notebook downloads one patch and takes it apart. The set
+  is generated beforehand on a cluster with [hpc/](hpc/); `hd.patch_input(..., atomic=True)` computes more locally
+  (about 1 s per patch, a few seconds for crystals).
 * **Files:** [baseline_desc_solution.py](baseline_desc_solution.py) returns the mesoscale image (score 0);
   `mlm3/hrtem_desc.py` has `describe`, `patch_input`, `meso_image_from_wave`, `render_truth` (patch-wise
   multislice), `score_frame`, `test_set` and the test routine; `mlm3/hrtem_nxs.py` reads and writes the training
@@ -183,8 +186,9 @@ def enhance(image: np.ndarray, meta: dict) -> np.ndarray:
 * **Output:** the predicted noise-free 660 000× image, 1024 × 1024, centred on the same specimen point (the central
   80.8 % of the input field).
 * **Training data:** pre-computed input/target pairs (NeXus NXem files, with the sample type and imaging conditions
-  in the metadata) are on NOMAD: [https://nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A](https://nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A). The upload is still empty; the pairs will be
-  there before the hackathon. Until then, or for more, generate them with `make_training_set.ipynb` (below).
+  in the metadata) are on NOMAD: [https://nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A](https://nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A). The main track's patch files are there,
+  one folder per specimen type (FeOx_core_shell uploaded first); the second track's pairs will follow before the
+  hackathon. Until then, or for more, generate them with `make_training_set.ipynb` (below).
 * **Specimens:** all 17 example multiscale specimens of the twin (`twin.mexamples`). Particles, nanotubes, needles
   and prisms on holey and lacey carbon; a powder; a Si wedge with dislocations; ion-milled SrTiO3; a glued Si
   bicrystal; amorphous SiN and nanocrystalline carbon; a metallic glass; an HEA film; a Si3N4 ceramic; a steel with
@@ -307,6 +311,76 @@ for a, (im, t, cm) in zip(ax, show):
     lo, hi = np.percentile(im, [1, 99]) if cm != "tab10" else (0, 9)
     a.imshow(im, cmap=cm, vmin=lo, vmax=hi); a.set_title(t); a.axis("off")
 plt.show()
+"""),
+    ("md", """## Training data from NOMAD
+
+The pre-computed training patches are in the NOMAD repository of HU Berlin,
+[nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A/files](https://nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A/files),
+one folder per specimen type, e.g.
+[FeOx_core_shell](https://nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A/files/FeOx_core_shell).
+A file name tells the patch: `<sample>_s<seed>_f<frame>_<kV>kV_p<i0>_<j0>.nxs`, with `i0`, `j0` the first row and column
+of the 256 × 256 patch in its 1024 × 1024 frame; the 16 patches of a frame share everything up to `_p`.
+
+Download a file in the NOMAD file browser (or copy its download link into `URL` below) and put it into
+`tem_hrtem_surrogate/data/`. The cell opens one patch of Fe₂O₃/FeO core-shell particles, shows the file's NeXus layout,
+and extracts every kind of information it holds."""),
+    ("code", r"""
+NAME = "FeOx_core_shell_s03027_f000_300kV_p0512_0256.nxs"       # from the FeOx_core_shell folder on NOMAD
+URL = ""                                                          # or paste the file's direct download link here
+local = ROOT / "tem_hrtem_surrogate" / "data" / NAME
+if not local.exists() and URL:
+    nx.download(URL, local)
+if not local.exists():
+    raise SystemExit("Download %s from %s/FeOx_core_shell into %s" % (NAME, nx.NOMAD_FILES, local.parent))
+print("%s, %.1f MB\n" % (NAME, local.stat().st_size / 1e6))
+print(nx.tree(local, max_depth=5))                                # the NeXus (HDF5) layout
+"""),
+    ("code", r"""
+q = nx.read_patch(local)                                          # everything in the file, as numpy arrays and dicts
+P, W, M = q["patch"], q["wave"], q["maps"]
+print("specimen    %s (%s), seed %s" % (q["sample"], q["spec"]["name"], q["spec"]["seed"]))
+print("frame       %s: %d px at %.4f nm/px, centre (%.1f, %.1f) nm" % (P["frame_id"], q["frame"]["n"], q["frame"]["px_nm"],
+                                                                     q["frame"]["x_nm"], q["frame"]["y_nm"]))
+print("patch       rows %d-%d, columns %d-%d; centre (%.1f, %.1f) nm" % (P["i0"], P["i0"] + P["size"] - 1, P["j0"],
+                                                                       P["j0"] + P["size"] - 1, P["x_nm"], P["y_nm"]))
+fo = q["frame_optics"]
+print("optics      %d kV, Cs %.1f mm, Cc %.1f mm, dE %.1f eV, defocus %.1f nm, convergence %.2f mrad" % (
+    fo["kv"], fo["cs_mm"], fo["cc_mm"], fo["dE_eV"], fo["defocus_nm"], fo["alpha_mrad"]))
+print("exit wave   %s complex on a %.1f nm window (%.4f nm/px, larger than the patch: the lens spreads it), "
+      "incoherent part: %s, height gradient %s" % (W["psi"].shape, W["window_n"] * W["window_px_nm"], W["window_px_nm"],
+                                                   W["incoherent"] is not None, W["height_gradient"]))
+print("maps        thickness %.1f-%.1f nm; classes present: %s; objects in the instance map: %d" % (
+    M["thickness_nm"].min(), M["thickness_nm"].max(),
+    ", ".join(M["class_names"][c] if c < len(M["class_names"]) else str(c) for c in np.unique(M["cls"])),
+    len(np.unique(M["instance"][M["instance"] > 0]))))
+for o in q["objects"]["particles"]:
+    print("particle    %s, %s %s, %.1f nm across, at (%.1f, %.1f) nm, Euler (Bunge) %s deg, beam along [%.3f %.3f %.3f]" % (
+        o["material"], o["shape"], o.get("size_nm"), o["equivalent_diameter_nm"], o["x_nm"], o["y_nm"],
+        np.round(o["euler_bunge_deg"], 1).tolist(), *o["beam_direction_uvw"]))
+print("timing      mesoscale %.2f s, multislice %.2f s, peak memory %.2f GB" % (
+    q["timing"]["meso_s"], q["timing"]["multislice_s"], q["timing"]["peak_rss_gb"]))
+print("check       the mesoscale image recomputed from the stored wave: max |difference| %.1e"
+      % np.abs(hd.meso_image_from_wave(q) - q["meso_image"]).max())
+
+fig, ax = plt.subplots(2, 4, figsize=(20, 10))
+ext = [-P["size"] * P["px_nm"] / 2, P["size"] * P["px_nm"] / 2] * 2               # patch axes in nm about its centre
+wext = [-W["window_n"] * W["window_px_nm"] / 2, W["window_n"] * W["window_px_nm"] / 2] * 2
+panels = [(q["atomic"], "target: multislice image", "gray", ext), (q["meso_image"], "mesoscale image", "gray", ext),
+          (np.abs(W["psi"]), "|mesoscale exit wave| (window)", "gray", wext),
+          (np.angle(W["psi"]), "phase of the exit wave (rad)", "twilight", wext),
+          (W["incoherent"], "incoherent intensity (window)", "inferno", wext),
+          (M["thickness_nm"], "projected thickness (nm)", "magma", ext), (M["cls"], "class map: " + ", ".join("%d %s" % (c, M["class_names"][c]) for c in np.unique(M["cls"])), "tab10", ext),
+          (M["instance"], "instance map (object ids)", "nipy_spectral", ext)]
+for a, (im, t, cm, ex) in zip(ax.ravel(), panels):
+    if im is None:
+        a.axis("off"); continue
+    lo, hi = (0, 9) if cm == "tab10" else ((im.min(), im.max()) if cm == "nipy_spectral" else np.percentile(im, [1, 99.5]))
+    h_ = a.imshow(im, cmap=cm, vmin=lo, vmax=hi, extent=ex)
+    a.set_title(t); a.set_xlabel("nm")
+    if cm not in ("gray", "tab10"):
+        plt.colorbar(h_, ax=a, fraction=0.046)
+plt.suptitle("%s, patch (%d, %d)" % (P["frame_id"], P["i0"], P["j0"]))
+plt.tight_layout(); plt.show()
 """),
     ("md", """A solution is a file with `generate(description)`; it may call `hd.patch_input(description, i0, j0)` for any
 patches (more than 4 × 4, overlapping), and must return the seamless 1024 × 1024 frame. Score it with

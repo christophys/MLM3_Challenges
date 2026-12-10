@@ -59,9 +59,12 @@ def generate(description: dict) -> np.ndarray:
   everything the mesoscale model uses (exit wave, incoherent intensity, projected thickness, class and instance
   maps, objects with orientations, optics), with the frame id and patch position, so the 16 patches of a frame
   reassemble it. All 17 specimen types of the TEM twin, 20 realisations each, 10 frames each: 3400 frames, 54 400
-  patches. `mlm3.hrtem_nxs.read_patch(path)` reads one (the notebook shows it). The set is generated beforehand on
-  a cluster with [hpc/](hpc/) and published for download (NOMAD); `hd.patch_input(..., atomic=True)` computes more
-  locally (about 1 s per patch, a few seconds for crystals).
+  patches. **Download:** the set is in the NOMAD repository of HU Berlin,
+  [nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A/files](https://nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A/files),
+  one folder per specimen type (e.g. [FeOx_core_shell](https://nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A/files/FeOx_core_shell));
+  `mlm3.hrtem_nxs.read_patch(path)` reads a file, and the notebook downloads one patch and takes it apart. The set
+  is generated beforehand on a cluster with [hpc/](hpc/); `hd.patch_input(..., atomic=True)` computes more locally
+  (about 1 s per patch, a few seconds for crystals).
 * **Files:** [baseline_desc_solution.py](baseline_desc_solution.py) returns the mesoscale image (score 0);
   `mlm3/hrtem_desc.py` has `describe`, `patch_input`, `meso_image_from_wave`, `render_truth` (patch-wise
   multislice), `score_frame`, `test_set` and the test routine; `mlm3/hrtem_nxs.py` reads and writes the training
@@ -97,8 +100,9 @@ def enhance(image: np.ndarray, meta: dict) -> np.ndarray:
 * **Output:** the predicted noise-free 660 000× image, 1024 × 1024, centred on the same specimen point (the central
   80.8 % of the input field).
 * **Training data:** pre-computed input/target pairs (NeXus NXem files, with the sample type and imaging conditions
-  in the metadata) are on NOMAD: [https://nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A](https://nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A). The upload is still empty; the pairs will be
-  there before the hackathon. Until then, or for more, generate them with `make_training_set.ipynb` (below).
+  in the metadata) are on NOMAD: [https://nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A](https://nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A). The main track's patch files are there,
+  one folder per specimen type (FeOx_core_shell uploaded first); the second track's pairs will follow before the
+  hackathon. Until then, or for more, generate them with `make_training_set.ipynb` (below).
 * **Specimens:** all 17 example multiscale specimens of the twin (`twin.mexamples`). Particles, nanotubes, needles
   and prisms on holey and lacey carbon; a powder; a Si wedge with dislocations; ion-milled SrTiO3; a glued Si
   bicrystal; amorphous SiN and nanocrystalline carbon; a metallic glass; an HEA film; a Si3N4 ceramic; a steel with

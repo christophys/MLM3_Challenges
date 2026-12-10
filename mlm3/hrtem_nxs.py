@@ -32,6 +32,11 @@ EDMORE's NXem export of acquired images (tem_twin3/nexus_export.py), written wit
     p["atomic"], p["meso_image"], p["wave"]["psi"], p["maps"]["thickness_nm"], p["objects"]["particles"]
 
 read_patch returns the same dict as hrtem_desc.patch_input(..., atomic=True), plus "frame" and "timing".
+
+The training set is in the NOMAD repository of HU Berlin, one folder per specimen type (NOMAD_FILES, e.g.
+NOMAD_FILES + "/FeOx_core_shell"). File names: <frame_id>_p<i0>_<j0>.nxs, frame_id = <sample>_s<seed>_f<frame>_<kV>kV,
+i0 / j0 the patch's first row / column in the 1024 x 1024 frame. download(url, path) fetches one file by its direct
+link (copied from the NOMAD file browser).
 """
 from __future__ import annotations
 
@@ -180,6 +185,49 @@ def _s(x):
     return x.decode() if isinstance(x, bytes) else str(x)
 
 
+NOMAD_FILES = "https://nomad.physik.hu-berlin.de/projects/i_n2aBjSSZS7o2lFk0Q63A/files"
+
+
+def download(url, path, timeout=120):
+    """Fetch one training file by its direct download link into path (folders created); returns the path. Does
+    nothing if the file is already there."""
+    import pathlib
+    import urllib.request
+    path = pathlib.Path(path)
+    if path.exists() and path.stat().st_size > 0:
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".part")
+    with urllib.request.urlopen(url, timeout=timeout) as r, open(tmp, "wb") as f:
+        while True:
+            b = r.read(1 << 20)
+            if not b:
+                break
+            f.write(b)
+    tmp.replace(path)
+    return path
+
+
+def tree(path, max_depth=6):
+    """The file's HDF5 / NeXus layout as text: groups with their NX_class, datasets with shape and type."""
+    import h5py
+    lines = []
+
+    def visit(name, o):
+        depth = name.count("/")
+        if depth >= max_depth:
+            return
+        ind = "  " * depth
+        leaf = name.rsplit("/", 1)[-1]
+        if isinstance(o, h5py.Dataset):
+            lines.append("%s%s  %s %s" % (ind, leaf, "x".join(map(str, o.shape)) or "scalar", o.dtype))
+        else:
+            lines.append("%s%s/  (%s)" % (ind, leaf, _s(o.attrs.get("NX_class", ""))))
+    with h5py.File(path, "r") as h:
+        h.visititems(visit)
+    return "\n".join(lines)
+
+
 def read_patch(path):
     """One training patch as a dict: atomic (target), meso_image, wave {psi, incoherent, window_n, window_px_nm,
     height_gradient}, maps {cls, instance, thickness_nm}, objects, optics, patch, frame, spec, timing."""
@@ -198,7 +246,8 @@ def read_patch(path):
                              height_gradient=[float(v) for v in mi["height_gradient"][()]], rows="towards -y",
                              centre_nm=[float(pa["centre_x_nm"][()]), float(pa["centre_y_nm"][()])]),
                    maps=dict(cls=mi["class_map/real"][()], instance=mi["instance_map/real"][()],
-                             thickness_nm=mi["projected_thickness/real"][()]),
+                             thickness_nm=mi["projected_thickness/real"][()],
+                             class_names=[_s(c) for c in mi["class_map"].attrs.get("class_names", [])]),
                    objects=json.loads(_s(mi["objects"][()])), optics=json.loads(_s(mi["optics"][()])),
                    patch=dict(i0=int(pa["i0"][()]), j0=int(pa["j0"][()]), size=int(pa["size"][()]),
                               x_nm=float(pa["centre_x_nm"][()]), y_nm=float(pa["centre_y_nm"][()]),
