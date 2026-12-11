@@ -1,6 +1,7 @@
 # Challenge 2.5: Fast physics-aware TEM sample simulation
 
 ML in Microscopy Hackathon 3 (HU Berlin site) · Christoph Koch, Manish Kumar, Meng Zhao
+link: https://github.com/christophys/MLM3_Challenges/tree/main/tem_hrtem_surrogate
 
 **Motivation.** A digital twin is only useful for developing agentic workflows at high resolution if its
 high-resolution images arrive quickly. EDMORE's TEM twin computes atoms only when the pixel is small enough
