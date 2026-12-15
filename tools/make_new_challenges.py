@@ -1078,10 +1078,21 @@ scipy, scikit-image). No LLM, no network, no twin-only `twin.*` calls.
 
 STEM autofocus will be added with the twin's STEM focus truth.
 
-**Score** per skill: success rate over the seeds ÷ (1 + mean run time / 300 s); the challenge score is the mean
-over the tasks (a missing skill scores 0). The jury also looks at the tool itself, at how many LLM calls and how much
-twin time it needs per working skill, and at how the skills generalise to seeds and specimens they were not developed
-on.
+**Score** per skill: success rate over **3 unseen seeds** ÷ (1 + mean run time / 300 s); the challenge score is the
+mean over the tasks (a missing skill scores 0). The organisers run the bench on 3 seeds the factory never saw, so a
+skill must adapt to its starting state at run time rather than rely on values that fit the development seeds; check
+yours with `python -m mlm3.skills your_skills/ --seeds 5 --first-seed 100`. The jury also looks at the tool itself,
+at how many LLM calls and how much twin time it needs per working skill, and at how the skills generalise to seeds
+and specimens they were not developed on.
+
+**What to hand in:**
+* the folder of skills (one `.py` file per task, as above);
+* the factory: the code of its loop (draft, run on the twin, read the result, repair, stop), its prompts and the LLM
+  it uses (name, version, API or local);
+* the log of each development run: per task the number of iterations and LLM calls, tokens if available, twin time,
+  and which attempts failed and why, with a summary table per task (iterations, LLM calls, twin time, final success
+  rate);
+* a **one-page write-up**: how the factory works, what it found hard, and what the numbers above show.
 
 **Files:**
 * [example.ipynb](example.ipynb): the skill format, the bench, and a hand-written example skill scored on two
