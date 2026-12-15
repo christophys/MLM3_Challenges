@@ -198,6 +198,8 @@ sqrt(binning) full acquisitions: an unbinned image with an exposure of up to 9.9
 cost 3 (exposures are meant to be at most 5 s; longer ones count several times); binning lowers the cost by
 1/sqrt(binning), to 1/2 at binning 4 and 1/4 at binning 16. The server refuses an image that would exceed the
 budget. Changing the commands costs nothing from the budget, only time (about 1 s per new setting).
+
+**Time limit: 1.5 h of wall clock per seed**, counted from your program's first call to the column; after that the server refuses every call but `info()` (`--time-limit 5400`), so write your submission JSON before then.
 """
     return head + TITAN_SETUP + ORACLE_API.format(level=level) + TITAN_SUBMIT.format(level=level) + TEM_TWIN_API
 
