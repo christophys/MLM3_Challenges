@@ -19,7 +19,13 @@ stage position, going to high magnification, and a full abTEM simulation with it
 
 **Rules:** your code talks to the column only through the free-lens-control calls below. Building your own model of the column
 from the public design (with emtwin or anything else) is allowed and encouraged; reading the oracle's internal state
-is not. Planned budget for the final runs: 3000 acquisitions per seed.
+is not.
+
+**Acquisition budget: 3000 full acquisitions per seed.** One image costs max(1, floor(exposure_s / 5)) /
+sqrt(binning) full acquisitions: an unbinned image with an exposure of up to 9.99 s costs 1, 10-14.99 s cost 2, 15 s
+cost 3 (exposures are meant to be at most 5 s; longer ones count several times); binning lowers the cost by
+1/sqrt(binning), to 1/2 at binning 4 and 1/4 at binning 16. The server refuses an image that would exceed the
+budget. Changing the commands costs nothing from the budget, only time (about 1 s per new setting).
 
 ## Setting up
 
@@ -63,7 +69,7 @@ methods.
 
 | Call | Arguments | Effect / returns |
 |---|---|---|
-| `info()` | | level, seed, acquisition budget, acquisitions used, camera |
+| `info()` | | level, seed, acquisition budget, images taken (`acquisitions`), budget used (`budget_used`, in full acquisitions), camera |
 | `elements()` | | every controllable element: name, kind (lens, deflector, aperture), command range, present value, whether it is hidden at this level |
 | `nominal()` | | the public design: position (`z_mm` from the source), Glaser half-width (`half_width_mm`), nominal gain, deflector gain (`gain_mT_per_unit`) and rotation, aperture position and size |
 | `hidden_parameters()` | | `{element: [parameter, ...]}`: what you have to estimate at this level |
@@ -72,8 +78,8 @@ methods.
 | `set_specimen(inserted)` | bool | calibration specimen in or out: cross grating, 463 nm period, bars 35 % wide, on a gold [001] film that sends 25 % of the electrons into the four {200} reflections |
 | `set_ht_offset(volts)` | ±20 V | high-tension offset (chromatic effects) |
 | `reset()` | | every command back to nominal; the hidden column and any hysteresis history stay |
-| `acquire(exposure_s=0.01, binning=8)` | binning 1, 2, 4, 8 or 16 | camera image (BM-Ceta, 4096 x 4096 px of 14 µm) with shot noise: `image` (uint32 counts; rows run towards -y), `pixel_size_m`, `beam_current_A`, `electrons`, `exposure_s` |
-| `state()` | | present commands and number of acquisitions |
+| `acquire(exposure_s=0.01, binning=8)` | binning 1, 2, 4, 8 or 16 | camera image (BM-Ceta, 4096 x 4096 px of 14 µm) with shot noise: `image` (uint32 counts; rows run towards -y), `pixel_size_m`, `beam_current_A`, `electrons`, `exposure_s`, its budget `cost` and `budget_used` |
+| `state()` | | present commands, images taken, budget used |
 | `truth()` | | practice seeds (< 1000) only: the hidden values |
 
 One new set of commands costs about 1 s (rays traced through the hidden column, third-order transfer maps fitted);
@@ -86,8 +92,19 @@ for an experiment design on the public design; reference results in `mlm3/column
 
 ## Submission and scoring
 
-One JSON per level and seed, with every hidden parameter as `[value, 1-sigma]`, your verdict per parameter
-(`well`, `coarse` or `not` identifiable) and the number of acquisitions used:
+**Your solution is a program the organisers run.** Start from [solve.py](solve.py) and keep its command line.
+For the final evaluation the organisers start the column-oracle server with a secret seed (1000 or above) and the
+budget, and run, for **3 secret seeds per level** and every level you enter:
+
+```sh
+python solve.py --level L2 --seed <secret> --url http://127.0.0.1:8790 --out L2_<secret>.json --team "name"
+```
+
+Your program talks to the column only through the calls above and writes one JSON per level and seed, with every
+hidden parameter as `[value, 1-sigma]`, your verdict per parameter (`well`, `coarse` or `not` identifiable, from your
+own posterior: σ / prior σ below 0.10, 0.10-0.50, 0.50 or more) and the full acquisitions used. `--local` runs the
+oracle in-process for practice; as it comes, the template submits the public design with the prior uncertainty
+(score about 0.4). A submission looks like this:
 
 ```json
 {"team": "name", "level": "L2", "seed": 3, "acquisitions": 812,
@@ -97,7 +114,8 @@ One JSON per level and seed, with every hidden parameter as `[value, 1-sigma]`, 
 
 `python -m mlm3.column_oracle.score submission.json` (practice seeds). Per parameter: accuracy = max(0, 1 − |error| /
 prior σ) and the interval score of your ±2σ interval (honest, narrow uncertainties score best). Total = 0.6 × mean
-accuracy + 0.4 × mean interval score over the secret seeds; ties broken by acquisitions. Submitting the nominal design
+accuracy + 0.4 × mean interval score, averaged over the 3 secret seeds of the level; each level is scored separately,
+ties are broken by the full acquisitions used. Submitting the nominal design
 scores about 0.4. The identifiability map is compared with the organisers' Cramér-Rao reference and judged by the jury.
 Prior σ: positions 2 mm, field half-widths 15 %, lens gains 5 %, deflector gains 10 %, coil rotations 5°, hysteresis
 0.2 % (cut at 2.5σ).

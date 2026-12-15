@@ -74,17 +74,20 @@ def test_server_round_trip():
     from http.server import ThreadingHTTPServer
     from mlm3.column_oracle.server import Service, make_handler
     from mlm3.column_oracle.client import ColumnClient
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(Service("L1", 3, budget=2)))
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(Service("L1", 3, budget=1)))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         col = ColumnClient(port=srv.server_address[1])
         assert col.info()["level"] == "L1"
         col.set_lens("c3_lens", 0.5)
-        shot = col.acquire(binning=16)
-        assert shot["image"].shape == (256, 256) and shot["image"].sum() > 0
+        shot = col.acquire(binning=16)                                  # costs 1/4 of a full acquisition
+        assert shot["image"].shape == (256, 256) and shot["image"].sum() > 0 and shot["cost"] == 0.25
+        col.acquire(binning=4)                                          # 1/2: 0.75 used
+        with pytest.raises(RuntimeError):
+            col.acquire(binning=1)                                      # a full one does not fit into 1
         col.acquire(binning=16)
         with pytest.raises(RuntimeError):
-            col.acquire(binning=16)                                     # budget of 2 used up
+            col.acquire(binning=16)                                     # budget of 1 used up
         assert "z_mm" in json.dumps(col.truth())
     finally:
         srv.shutdown()
