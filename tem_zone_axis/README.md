@@ -70,8 +70,9 @@ The test (`python -m mlm3.zone_axis your_solution.py`) prepares each specimen be
 **Score** per specimen, from the twin's ground truth:
 * the crystalline object nearest the centre of a fresh camera frame must lie within a quarter of the field from the
   centre;
-* misorientation θ: the angle between the beam and the nearest zone axis [uvw] with |u|, |v|, |w| ≤ 3 that the
-  goniometer can reach;
+* misorientation θ: the angle between the optical axis and the nearest zone axis [uvw] with |u|, |v|, |w| ≤ 3 that
+  the goniometer can reach (the twin's HRTEM image follows the crystal orientation set by the stage; a beam tilt
+  only shifts the image with defocus); θ = 0 earns full credit;
 * at least one HRTEM image must be written;
 * focus: `max(0, 1 − |Δf − Δf_Scherzer| / 100 nm)` with the twin's true defocus at the end of the run;
 * camera: 0 if any BM-Ceta frame of the run was a damage risk, otherwise 0.5 to the power of the number of

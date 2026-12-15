@@ -35,8 +35,8 @@ Scoring (``evaluate``) per specimen, with the twin's ground truth:
 * ``found``: after the run, the object nearest to the centre of a fresh camera frame (at the run's last
   magnification) is a crystalline particle or domain, and its centre lies within a quarter of the field from the
   frame centre;
-* ``misorientation``: the angle between the beam and the nearest zone axis [uvw] with |u|, |v|, |w| <= 3 that the
-  goniometer can reach (alpha within ±70 deg, beta within ±30 deg), in mrad;
+* ``misorientation``: the angle between the optical axis and the nearest zone axis [uvw] with |u|, |v|, |w| <= 3
+  that the goniometer can reach (alpha within ±70 deg, beta within ±30 deg), in mrad; 0 earns full credit;
 * ``images``: at least one HRTEM image saved (pixel size <= 0.2 nm, as written by the run);
 * ``focus``: max(0, 1 - |defocus - Scherzer defocus| / 100 nm) at the end of the run (true defocus of the twin);
 * ``camera``: 0 if any BM-Ceta frame of the run exceeded the damage limit, otherwise 0.5 ** (number of over-exposed
@@ -113,17 +113,31 @@ def prepare(m, sample, seed):
 
 
 # ------------------------------------------------------------------------------------------------ truth
+def nearest_rotation(R):
+    """The rotation matrix nearest to R (polar decomposition): the twin's truth gives orientations rounded to 5
+    decimals, which are not quite orthonormal; near a zone axis that alone would shift the angle by up to ~4 mrad."""
+    U, _, Vt = np.linalg.svd(np.asarray(R, float))
+    Q = U @ Vt
+    if np.linalg.det(Q) < 0:
+        U[:, -1] *= -1
+        Q = U @ Vt
+    return Q
+
+
 def zone_misorientation(Rc, structure, alpha_deg, beta_deg):
-    """(angle in mrad, [u, v, w]) between the beam and the nearest reachable low-index zone axis of a crystal with
-    orientation Rc (crystal Cartesian -> specimen) at stage tilts alpha, beta."""
+    """(angle in mrad, [u, v, w]) between the beam (the optical axis) and the nearest reachable low-index zone axis
+    of a crystal with orientation Rc (crystal Cartesian -> specimen) at stage tilts alpha, beta. The angle is computed
+    as atan2(|d x b|, |d . b|) with unit vectors, which stays accurate down to 0 (acos of a cosine near 1 does not)."""
     A = np.asarray(structure.A, float)                        # direct lattice vectors (rows), Cartesian crystal frame
-    beam = (fl.stage_rotation(alpha_deg, beta_deg) @ np.asarray(Rc)).T @ np.array([0.0, 0.0, 1.0])
+    beam = (fl.stage_rotation(alpha_deg, beta_deg) @ nearest_rotation(Rc)).T @ np.array([0.0, 0.0, 1.0])
+    beam /= np.linalg.norm(beam)
     best = (math.pi, None)
     for uvw in itertools.product(range(-MAX_INDEX, MAX_INDEX + 1), repeat=3):
         if not any(uvw) or math.gcd(*[abs(v) for v in uvw]) != 1:
             continue
         d = A.T @ np.array(uvw, float)
-        ang = math.acos(min(1.0, abs(float(d @ beam)) / np.linalg.norm(d)))
+        d /= np.linalg.norm(d)
+        ang = math.atan2(float(np.linalg.norm(np.cross(d, beam))), abs(float(d @ beam)))
         if ang < best[0]:
             best = (ang, list(uvw))
     return best[0] * 1e3, best[1]
@@ -182,7 +196,8 @@ def score_sample(m, sample, result, seconds):
     found = obj is not None and dist is not None and dist <= 0.25
     mis, uvw = zone_misorientation(obj["R"], obj["structure"], a, b) if obj else (None, None)
     imgs = [p for p in (result or {}).get("images", []) if Path(p).is_file()]
-    s = float(found and imgs and mis is not None) * max(0.0, 1 - (mis or 1e9) / 10.0) * foc * cam / (1 + seconds / 1800.0)
+    orient = max(0.0, 1.0 - mis / 10.0) if mis is not None else 0.0       # 0 mrad = full credit
+    s = float(bool(found and imgs)) * orient * foc * cam / (1 + seconds / 1800.0)
     return dict(sample=sample, found=bool(found), centre_offset_fraction=dist, misorientation_mrad=mis,
                 zone_axis=uvw, alpha_deg=a, beta_deg=b, n_images=len(imgs), defocus_error_nm=round(df_err, 1),
                 focus=round(foc, 3), overexposed_frames=n_over, damage_risk_frames=n_damage, camera=cam,
