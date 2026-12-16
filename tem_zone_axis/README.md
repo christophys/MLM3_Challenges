@@ -67,6 +67,12 @@ The test (`python -m mlm3.zone_axis your_solution.py`) prepares each specimen be
   including the eucentric height;
 * the stage starts at a random position within 2 µm of the grid centre, tilted 2-6° in alpha and 1-4° in beta.
 
+**Beta tilt.** By default both tilt axes share one eucentric height, and the scoring keeps it so. On many
+double-tilt holders the beta tilt is not eucentric: even at the eucentric height a beta tilt moves the particle. To
+test a solution against that, give the beta axis its own height: `python -m mlm3.zone_axis your_solution.py --beta-z 10`
+(10 µm above the alpha eucentric height; a beta tilt of 10° then moves the view by 1.7 µm and the focus by 0.15 µm),
+or `cfg.get_value('twin.state={"betaZ_um": 10}')`. It needs EDMORE main from 17 Dec 2026 or later.
+
 **Score** per specimen, from the twin's ground truth:
 * the crystalline object nearest the centre of a fresh camera frame must lie within a quarter of the field from the
   centre;
@@ -129,6 +135,7 @@ calls, which stand for what you do at the real microscope's console (loading a s
 | image | `img = m.acquisition.acquire_camera_image(CameraType.BM_CETA, 1024, 0.5)`; `img.data`, `img.metadata.binary_result.pixel_size.x` |
 | what the twin computed (practice) | `json.loads(cfg.get_value("twin.mtruth"))["last"]`: level of detail (`lod`), pixel, field, centre, objects in view |
 | hidden misalignment (practice) | `cfg.get_value("twin.randomize=<seed>")`; `json.loads(cfg.get_value("twin.metrics"))` (eucentricZ_um, defocus_nm, ...) |
+| non-eucentric beta tilt (optional) | `cfg.get_value('twin.state={"betaZ_um": 10}')`: the beta-tilt axis 10 µm above the alpha eucentric height, as on many double-tilt holders (at the eucentric height a beta tilt then moves the view by 10 µm · sin β and the focus by 10 µm · (1 − cos β)); `0` (default): both axes eucentric together |
 
 Computation time on a 2-core machine: a frame without atoms (meso level) takes 1-5 s. A frame with atoms (atomic
 level, from 660 000× at 1024 px) takes 7-45 s and 2-6 GB of memory, depending on the specimen.

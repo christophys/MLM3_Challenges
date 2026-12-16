@@ -150,6 +150,7 @@ cfg = m.service.autoscript.server.configuration          # twin-only extras: cfg
 | Image (the twin's fast model) | `m.acquisition.acquire_camera_image(CameraType.BM_CETA, 1024, 0.2)` → `.data` (numpy) |
 | Full simulation (emtwin + abTEM) | `cfg.get_value("twin.fullsim?")`; `json.loads(cfg.get_value("twin.fullsim=tem,512"))` → `image_npy`, `seconds`, NeXus `file`, `applied` (the twin state it used). It images a MoS2 reference layer (8 nm field) with the twin's optical state, not the twin's specimen |
 | Drift, misalignment level | `cfg.get_value('twin.state={"drift": false, "level": "perfect"}')` |
+| Non-eucentric beta tilt (optional) | `cfg.get_value('twin.state={"betaZ_um": 10}')`: the beta-tilt axis 10 µm above the alpha eucentric height (0, the default: both axes eucentric together) |
 | Hidden misalignments | `cfg.get_value("twin.metrics")`; new column: `cfg.get_value("twin.randomize=42")` |
 
 **Computation time** (measured on a 2-core cloud machine, 7 GB RAM): an image of the twin's fast model takes about

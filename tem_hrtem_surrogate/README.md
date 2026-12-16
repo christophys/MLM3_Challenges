@@ -188,6 +188,7 @@ calls, which stand for what you do at the real microscope's console (loading a s
 | image | `img = m.acquisition.acquire_camera_image(CameraType.BM_CETA, 1024, 0.5)`; `img.data`, `img.metadata.binary_result.pixel_size.x` |
 | what the twin computed (practice) | `json.loads(cfg.get_value("twin.mtruth"))["last"]`: level of detail (`lod`), pixel, field, centre, objects in view |
 | hidden misalignment (practice) | `cfg.get_value("twin.randomize=<seed>")`; `json.loads(cfg.get_value("twin.metrics"))` (eucentricZ_um, defocus_nm, ...) |
+| non-eucentric beta tilt (optional) | `cfg.get_value('twin.state={"betaZ_um": 10}')`: the beta-tilt axis 10 µm above the alpha eucentric height, as on many double-tilt holders (at the eucentric height a beta tilt then moves the view by 10 µm · sin β and the focus by 10 µm · (1 − cos β)); `0` (default): both axes eucentric together |
 
 Computation time on a 2-core machine: a frame without atoms (meso level) takes 1-5 s. A frame with atoms (atomic
 level, from 660 000× at 1024 px) takes 7-45 s and 2-6 GB of memory, depending on the specimen.

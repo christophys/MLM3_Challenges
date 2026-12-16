@@ -79,9 +79,11 @@ def connect(host="127.0.0.1", port=7524):
     return m
 
 
-def prepare(m, sample, seed):
+def prepare(m, sample, seed, beta_z_um=0.0):
     """Load the specimen, misalign the column (hidden eucentric height etc.) and go to a random start position and
-    start tilt (alpha 2-6 deg, beta 1-4 deg, random signs)."""
+    start tilt (alpha 2-6 deg, beta 1-4 deg, random signs). beta_z_um: the beta-tilt axis this far above the alpha
+    eucentric height (0, the default and the scoring setting: both axes eucentric together; e.g. 10 to test a
+    solution against a double-tilt holder whose beta axis is not eucentric)."""
     from autoscript_tem_microscope_client.structures import StagePosition
     cfg = m.service.autoscript.server.configuration
     cfg.get_value("twin.holdertype=DoubleTilt")               # alpha and beta
@@ -91,6 +93,9 @@ def prepare(m, sample, seed):
         time.sleep(2)
     cfg.get_value("twin.msample=" + sample)
     cfg.get_value("twin.randomize=%d" % seed)
+    reply = json.loads(cfg.get_value("twin.state=" + json.dumps({"betaZ_um": float(beta_z_um)})))   # always set: 0
+    if beta_z_um and "betaZ_um" not in reply:                                                         # unless asked
+        raise RuntimeError("this TEM twin has no betaZ_um (non-eucentric beta axis): update EDMORE main")
     m.vacuum.column_valves.open()
     m.optics.unblank()
     from autoscript_tem_microscope_client.enumerations import ProjectorMode
@@ -213,13 +218,13 @@ def load_solution(path):
     return mod
 
 
-def evaluate(run, seed=2026, samples=None, out_root="zone_axis_runs", port=7524, log=print):
+def evaluate(run, seed=2026, samples=None, out_root="zone_axis_runs", port=7524, log=print, beta_z_um=0.0):
     m = connect(port=port)
     rows = []
     for i, s in enumerate(samples or SAMPLES):
         out = Path(out_root) / s
         out.mkdir(parents=True, exist_ok=True)
-        truth0 = prepare(m, s, seed + i)
+        truth0 = prepare(m, s, seed + i, beta_z_um)
         t0 = time.time()
         try:
             res = run(m, s, str(out))
@@ -245,8 +250,12 @@ def main(argv=None):
     ap.add_argument("--samples", nargs="*", help="only these specimens (practice; the others score 0)")
     ap.add_argument("--out", default="zone_axis_runs", help="folder for the runs' HRTEM images")
     ap.add_argument("--port", type=int, default=7524)
+    ap.add_argument("--beta-z", type=float, default=0.0, metavar="UM",
+                    help="practice: the beta-tilt axis UM micrometres above the alpha eucentric height (a double-tilt "
+                         "holder whose beta tilt is not eucentric); 0, the default and the scoring setting: eucentric")
     a = ap.parse_args(argv)
-    res = evaluate(load_solution(a.solution).run, a.seed, a.samples, a.out, a.port)
+    res = evaluate(load_solution(a.solution).run, a.seed, a.samples, a.out, a.port, beta_z_um=a.beta_z)
+    res["beta_z_um"] = a.beta_z
     print("\nscore %.4f" % res["score"])
     Path(a.out, "result.json").write_text(json.dumps(res, indent=1, default=float))
 
