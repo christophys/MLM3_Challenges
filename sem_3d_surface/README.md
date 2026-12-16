@@ -194,6 +194,50 @@ option B (the harness) with the same calls. It shows:
 - the four aBSD segments and a shape-from-shading height map;
 - the model as a mesh (PLY), viewed in 3-D and scored.
 
+## Final evaluation
+
+We run your solution on **3 secret seeds per task** (seeds 1000 and above), each task scored on its own (S2 and S3
+scores as above, averaged over the seeds). The scoring code is the one in this repository (`mlm3.sem.score`);
+**[evaluate.py](evaluate.py)** runs your solution exactly as we will, on practice seeds:
+
+```sh
+python sem_3d_surface/evaluate.py --solution my_team/solution.py --task S2-a --seeds 3 7 12
+python sem_3d_surface/evaluate.py --solution my_team/solution.py --task S3-d --seeds 3 --backend harness
+```
+
+It opens the task's session, calls your solution, stops it after the wall-clock limit, scores the result and writes
+the deliverables and `S2-a_results.json` to `eval_out/`. Every seed runs in its own process. If it runs cleanly on
+practice seeds, it will run on the secret ones.
+
+**What to hand in:** a Git repository (or a zip of it) with
+
+- **`solution.py`** defining the functions of the tasks you enter (template: [solution.py](solution.py), the
+  example notebooks' baselines):
+  - `solve_s2(session) -> dict(image=..., focus_wd_mm=..., height_um=...)`: the all-in-focus image, the WD (mm, as
+    reported) at which every pixel was recorded and the height map (µm); the scored field is the last frame grabbed;
+  - `solve_s3(session, out_path)`: writes the 3-D model (PLY, OBJ or STL, µm, region frame) to `out_path`;
+- **`requirements.txt` or `environment.yml`** with pinned versions (a Dockerfile is welcome, not needed);
+- **trained weights** in the repository or behind a download link: nothing is trained during the evaluation;
+- **a short README**: installation, the hardware you used, the time a seed takes you, the LLM(s) you tested with.
+
+**Rules of the run:**
+
+- **Microscope:** your solution gets the session that `open_session(task, seed)` gives, without the truth: the
+  SmartSEM calls on `session.twin` (and the instrument models `TwinColumn`, `TwinProbe`), `session.clock_s`,
+  `goto_region`, `pivot_mm`, `roi_um`, `task`, `seed`. `truth`, `last_truth`, `TwinTruth`, `TwinLastTruth`,
+  `TwinSet`, `TwinRandomize` and the harness's internals (`session.sem`) are refused. Write it with the SmartSEM
+  calls, so it runs unchanged on option A and option B; we evaluate on option A, the SEM twin.
+- **Time:** the scores count the instrument time (1 / (1 + t / 600 s) for S2, 1 / (1 + t / 1800 s) for S3). In
+  addition, each seed has a **wall-clock limit of 1.5 h** for your solution (`--time-limit 5400`); a seed that runs
+  over scores 0.
+- **GPU:** allowed. We run on a CUDA GPU at the HU Berlin HPC; say what you need (GPU memory, CUDA and PyTorch
+  versions).
+- **LLMs:** no paid cloud services during the evaluation, and the solution must not depend on one particular model.
+  Reach an LLM only through an OpenAI-compatible chat-completions endpoint set by environment variables:
+  `LLM_BASE_URL` (e.g. `http://localhost:8000/v1`), `LLM_MODEL`, `LLM_API_KEY` (may be empty). We will run it with
+  a locally hosted open model (probably Qwen3 or Kimi K2); during development point the same variables at any
+  provider. It should still work, perhaps less well, with another capable model.
+
 ## Setting up
 
 ```sh
@@ -203,14 +247,12 @@ pip install -r requirements.txt
 
 Everything runs on **EDMORE** (https://github.com/ben-mengz/EDMORE), the Microscopy Hackathon 3 desktop app:
 the harnesses import its emtwin (`vendor/emtwin`), its TEM twin with the hidden column (`vendor/talos-twin`) and
-its SEM twin with the emtwin column (`vendor/sem-twin`). Use EDMORE's main branch (the hackathon release v0.4.1).
-Task S3 and the fully 3-D specimens need the SEM twin's `scene3d.py`, which comes with
-[EDMORE PR #8](https://github.com/ben-mengz/EDMORE/pull/8); until it is merged, check out its branch:
+its SEM twin with the emtwin column (`vendor/sem-twin`). Use EDMORE's main branch (v0.4.2 or later: task S3
+and the fully 3-D specimens need the SEM twin's `scene3d.py`).
 
 ```sh
 git clone https://github.com/ben-mengz/EDMORE
 export EDMORE=$PWD/EDMORE                 # or keep EDMORE next to this repository
-git -C EDMORE checkout sem-3d-specimens   # for task S3, until EDMORE PR #8 is merged
 ```
 
 **Option A (default): the SEM twin in EDMORE.** Start it before the notebook: EDMORE app → SEM card → Open twin
