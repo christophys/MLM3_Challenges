@@ -1081,7 +1081,9 @@ STEM autofocus will be added with the twin's STEM focus truth.
 **Start state.** `prepare(m, task, seed)` gives the same start for a seed whatever ran before: stage at the seeded x,
 y with z = 0 and no tilt, the hidden stage-calibration offset cleared, beam controls (intensity, spot size, beam and
 image shift, beam tilt) at the twin's defaults, the seed's column misalignment at the level "slight" (the eucentric-
-height and C2-aperture tasks with their own larger errors), and the objective focused on the eucentric plane. The
+height and C2-aperture tasks with their own larger errors; in the C2-aperture task the beam runs on the C2 lens
+axis, so the aperture that stops the beam from moving with the intensity is the centred one), and the objective
+focused on the eucentric plane. The
 defocus readback (`optics.focusing.tem.defocus`) reads 0 at the start of every task: as on a real microscope its zero
 is arbitrary, so it tells nothing about where true focus is; use it for relative steps only.
 

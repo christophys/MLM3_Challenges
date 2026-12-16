@@ -80,7 +80,7 @@ def metrics(m):
 
 
 DEFAULT_CONTROLS = {"intensity": 0.457138, "spot_size_index": 3}         # the twin's start-up values
-START_LEVEL = {"tem_autofocus": {}, "eucentric_height": {"z0": 0.33}, "center_c2_aperture": {"ap": 1.0},
+START_LEVEL = {"tem_autofocus": {}, "eucentric_height": {"z0": 0.33}, "center_c2_aperture": {"ap": 1.0, "cax": 0.0},
                "find_particles": {}, "raster_count": {}}
 
 
@@ -88,7 +88,9 @@ def _reset_column(m, seed, level_params):
     """The same start for a seed whatever ran before: beam controls back to the twin's defaults, the seed's column
     (twin.randomize: its hidden misalignment, drift and hysteresis), then the misalignment level "slight" (errors a
     fixed fraction of the seed's draw, measured from the controls as they now stand) with the task's own errors
-    (eucentric height: 1/3 of the draw, 5-15 um; C2 aperture: the full draw); the objective focused on the
+    (eucentric height: 1/3 of the draw, 5-15 um; C2 aperture: the full draw, with the beam on the C2 lens axis
+    (cax 0), as the lens offset moves the beam with the intensity exactly as the aperture offset does and no image
+    separates the two); the objective focused on the
     eucentric plane, the defocus readback 0 there."""
     from autoscript_tem_microscope_client.structures import Point
     o = m.optics
