@@ -84,6 +84,23 @@ START_LEVEL = {"tem_autofocus": {}, "eucentric_height": {"z0": 0.33}, "center_c2
                "find_particles": {}, "raster_count": {}}
 
 
+_CALSTAGE_WARNED = []
+
+
+def _check_calstage(reply):
+    """An EDMORE TEM twin without the calStage reset (EDMORE PR #12) ignores it: the stage-calibration offset built up
+    by earlier moves stays, so a seed's regions depend on what ran before. Warn once."""
+    try:
+        ok = "calStage" in json.loads(reply)
+    except (TypeError, ValueError):
+        ok = False
+    if not ok and not _CALSTAGE_WARNED:
+        _CALSTAGE_WARNED.append(True)
+        import warnings
+        warnings.warn("this TEM twin ignores the stage-calibration reset (EDMORE without PR #12): a seed's start "
+                      "depends on what ran before. Update EDMORE, or restart the twin before each task.", stacklevel=3)
+
+
 def _reset_column(m, seed, level_params):
     """The same start for a seed whatever ran before: beam controls back to the twin's defaults, the seed's column
     (twin.randomize: its hidden misalignment, drift and hysteresis), then the misalignment level "slight" (errors a
@@ -118,7 +135,8 @@ def _base(m, sample, seed, mag=None, task=None):
     rng = np.random.default_rng(seed)
     m.specimen.stage.absolute_move(StagePosition(x=rng.uniform(-2e-6, 2e-6), y=rng.uniform(-2e-6, 2e-6), z=0.0,
                                                  a=0.0, b=0.0))
-    cfg.get_value("twin.state=" + json.dumps({"calStage": {"x": 0.0, "y": 0.0}}))   # no stage error from earlier moves
+    reply = cfg.get_value("twin.state=" + json.dumps({"calStage": {"x": 0.0, "y": 0.0}}))   # no stage error from
+    _check_calstage(reply)                                                                   # earlier moves
     if mag:
         mags = list(m.optics.magnification.available_values)
         m.optics.magnification.value = min(mags, key=lambda v: abs(math.log(v.nominal / mag)))

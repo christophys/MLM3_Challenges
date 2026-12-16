@@ -198,7 +198,7 @@ option B (the harness) with the same calls. It shows:
 
 We run your solution on **3 secret seeds per task** (seeds 1000 and above), each task scored on its own (S2 and S3
 scores as above, averaged over the seeds). The scoring code is the one in this repository (`mlm3.sem.score`);
-**[evaluate.py](evaluate.py)** runs your solution exactly as we will, on practice seeds:
+**[evaluate.py](evaluate.py)** (`mlm3/sem/evaluate.py`) runs your solution exactly as we will, on practice seeds:
 
 ```sh
 python sem_3d_surface/evaluate.py --solution my_team/solution.py --task S2-a --seeds 3 7 12
@@ -247,13 +247,17 @@ pip install -r requirements.txt
 
 Everything runs on **EDMORE** (https://github.com/ben-mengz/EDMORE), the Microscopy Hackathon 3 desktop app:
 the harnesses import its emtwin (`vendor/emtwin`), its TEM twin with the hidden column (`vendor/talos-twin`) and
-its SEM twin with the emtwin column (`vendor/sem-twin`). Use EDMORE's main branch (v0.4.2 or later: task S3
-and the fully 3-D specimens need the SEM twin's `scene3d.py`).
+its SEM twin with the emtwin column (`vendor/sem-twin`). Use EDMORE's main branch (v0.4.2 or later: task S3 and the
+fully 3-D specimens need the SEM twin's `scene3d.py`).
 
 ```sh
 git clone https://github.com/ben-mengz/EDMORE
 export EDMORE=$PWD/EDMORE                 # or keep EDMORE next to this repository
 ```
+
+On option A, use an EDMORE main that includes [EDMORE PR #13](https://github.com/ben-mengz/EDMORE/pull/13): with it
+the twin's per-pixel truth (material, heights) moves with the image when the stigmator is not centred or the aperture
+is misaligned, so the scores compare the right pixels (the final evaluation runs with it).
 
 **Option A (default): the SEM twin in EDMORE.** Start it before the notebook: EDMORE app → SEM card → Open twin
 (SmartSEM Remote API on port 8300), or `python -m sem_twin` in EDMORE's `vendor/sem-twin`. **Option B (backup): the

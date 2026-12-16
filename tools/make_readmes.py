@@ -215,15 +215,17 @@ pip install -r requirements.txt
 
 Everything runs on **EDMORE** (https://github.com/ben-mengz/EDMORE), the Microscopy Hackathon 3 desktop app:
 the harnesses import its emtwin (`vendor/emtwin`), its TEM twin with the hidden column (`vendor/talos-twin`) and
-its SEM twin with the emtwin column (`vendor/sem-twin`). Use EDMORE's main branch (the hackathon release v0.4.1).
-Task S3 and the fully 3-D specimens need the SEM twin's `scene3d.py`, which comes with
-[EDMORE PR #8](https://github.com/ben-mengz/EDMORE/pull/8); until it is merged, check out its branch:
+its SEM twin with the emtwin column (`vendor/sem-twin`). Use EDMORE's main branch (v0.4.2 or later: task S3 and the
+fully 3-D specimens need the SEM twin's `scene3d.py`).
 
 ```sh
 git clone https://github.com/ben-mengz/EDMORE
 export EDMORE=$PWD/EDMORE                 # or keep EDMORE next to this repository
-git -C EDMORE checkout sem-3d-specimens   # for task S3, until EDMORE PR #8 is merged
 ```
+
+On option A, use an EDMORE main that includes [EDMORE PR #13](https://github.com/ben-mengz/EDMORE/pull/13): with it
+the twin's per-pixel truth (material, heights) moves with the image when the stigmator is not centred or the aperture
+is misaligned, so the scores compare the right pixels (the final evaluation runs with it).
 
 **Option A (default): the SEM twin in EDMORE.** Start it before the notebook: EDMORE app → SEM card → Open twin
 (SmartSEM Remote API on port 8300), or `python -m sem_twin` in EDMORE's `vendor/sem-twin`. **Option B (backup): the
@@ -362,8 +364,100 @@ or condenser setting adds about 0.5 s of ray tracing. The SEM twin grabs a flat 
 a 3-D scene in 1-10 s.
 """
 
+EVAL_S1 = """
+## Final evaluation
+
+We run your tool on **3 secret seeds per task** (seeds 1000 and above), each task scored on its own (`score_s1`,
+averaged over the seeds). The scoring code is the one in this repository (`mlm3.sem.score`);
+**[evaluate.py](evaluate.py)** (`mlm3/sem/evaluate.py`) runs your solution exactly as we will, on practice seeds:
+
+```sh
+python sem_resolution_dose/evaluate.py --solution my_team/solution.py --task S1-a --seeds 3 7 12 --stage-errors
+python sem_resolution_dose/evaluate.py --solution my_team/solution.py --task S1-b --seeds 3 --backend harness
+```
+
+It opens the task's session, calls `solve_s1(session)`, stops it after the wall-clock limit, scores the **last
+grabbed frame** and writes `S1-a_results.json` to `eval_out/`. Every seed runs in its own process, starting from
+the same state. If it runs cleanly on practice seeds, it will run on the secret ones.
+
+**What to hand in:** a Git repository (or a zip of it) with
+
+- **`solution.py`** defining `solve_s1(session)`, which ends with the grab of the image to be scored (template:
+  [solution.py](solution.py), the example notebook's baseline: it shows the interface and passes S1-a on about half
+  the practice seeds);
+- **`requirements.txt` or `environment.yml`** with pinned versions (a Dockerfile is welcome, not needed);
+- **trained weights**, if any, in the repository or behind a download link: nothing is trained during the evaluation;
+- **a short README**: installation, the hardware you used, the time a seed takes you.
+
+**Rules of the run:**
+
+- **Microscope:** option A, the SEM twin, **with its calibrated drift and stage errors on**
+  (`open_session(..., stage_errors=True)`; `--stage-errors` in evaluate.py). Write the tool with the SmartSEM calls,
+  so it also runs on option B and on the real instrument.
+- **Allowed:** every SmartSEM control and read-back, including the alignments `AP_APERTURE_ALIGN_X/Y` and
+  `AP_STIG_ALIGN_X/Y` (aperture alignment and stigmator centring, as on the real GeminiSEM), the probe-current
+  read-back `AP_IPROBE`, and the instrument model: `twin.TwinColumn({...})` and the read-backs `AP_TWIN_ALPHA`,
+  `AP_TWIN_CS`, `AP_TWIN_CC`, `AP_TWIN_SOURCE_IMAGE`. These describe the column, the same on every seed, as a
+  calibration of the real instrument would; they say nothing about the hidden state.
+- **Not allowed:** the hidden state: `TwinTruth`, `TwinLastTruth` / `last_truth`, and `TwinProbe` (it carries the
+  hidden astigmatism and defocus); `TwinSet` / `TwinRandomize`; the auto functions (`CMD_AUTO_FOCUS_FINE`,
+  `CMD_AUTO_STIG`, `CMD_FOCUS_STIG`, ...): focusing and correcting astigmatism from images is the task. evaluate.py
+  refuses these calls.
+- **Time:** the score counts the instrument time (1 / (1 + t / 60 s)). In addition, each seed has a **wall-clock
+  limit of 30 min** for your tool (`--time-limit 1800`); a seed that runs over scores 0.
+- **GPU:** allowed; say what you need. **LLMs:** as in 3.23: no paid cloud services during the evaluation, only an
+  OpenAI-compatible endpoint set by `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`, which we point at a locally hosted
+  open model.
+"""
+
+EVAL_S23 = """
+## Final evaluation
+
+We run your solution on **3 secret seeds per task** (seeds 1000 and above), each task scored on its own (S2 and S3
+scores as above, averaged over the seeds). The scoring code is the one in this repository (`mlm3.sem.score`);
+**[evaluate.py](evaluate.py)** (`mlm3/sem/evaluate.py`) runs your solution exactly as we will, on practice seeds:
+
+```sh
+python sem_3d_surface/evaluate.py --solution my_team/solution.py --task S2-a --seeds 3 7 12
+python sem_3d_surface/evaluate.py --solution my_team/solution.py --task S3-d --seeds 3 --backend harness
+```
+
+It opens the task's session, calls your solution, stops it after the wall-clock limit, scores the result and writes
+the deliverables and `S2-a_results.json` to `eval_out/`. Every seed runs in its own process. If it runs cleanly on
+practice seeds, it will run on the secret ones.
+
+**What to hand in:** a Git repository (or a zip of it) with
+
+- **`solution.py`** defining the functions of the tasks you enter (template: [solution.py](solution.py), the
+  example notebooks' baselines):
+  - `solve_s2(session) -> dict(image=..., focus_wd_mm=..., height_um=...)`: the all-in-focus image, the WD (mm, as
+    reported) at which every pixel was recorded and the height map (µm); the scored field is the last frame grabbed;
+  - `solve_s3(session, out_path)`: writes the 3-D model (PLY, OBJ or STL, µm, region frame) to `out_path`;
+- **`requirements.txt` or `environment.yml`** with pinned versions (a Dockerfile is welcome, not needed);
+- **trained weights** in the repository or behind a download link: nothing is trained during the evaluation;
+- **a short README**: installation, the hardware you used, the time a seed takes you, the LLM(s) you tested with.
+
+**Rules of the run:**
+
+- **Microscope:** your solution gets the session that `open_session(task, seed)` gives, without the truth: the
+  SmartSEM calls on `session.twin` (and the instrument models `TwinColumn`, `TwinProbe`), `session.clock_s`,
+  `goto_region`, `pivot_mm`, `roi_um`, `task`, `seed`. `truth`, `last_truth`, `TwinTruth`, `TwinLastTruth`,
+  `TwinSet`, `TwinRandomize` and the harness's internals (`session.sem`) are refused. Write it with the SmartSEM
+  calls, so it runs unchanged on option A and option B; we evaluate on option A, the SEM twin.
+- **Time:** the scores count the instrument time (1 / (1 + t / 600 s) for S2, 1 / (1 + t / 1800 s) for S3). In
+  addition, each seed has a **wall-clock limit of 1.5 h** for your solution (`--time-limit 5400`); a seed that runs
+  over scores 0.
+- **GPU:** allowed. We run on a CUDA GPU at the HU Berlin HPC; say what you need (GPU memory, CUDA and PyTorch
+  versions).
+- **LLMs:** no paid cloud services during the evaluation, and the solution must not depend on one particular model.
+  Reach an LLM only through an OpenAI-compatible chat-completions endpoint set by environment variables:
+  `LLM_BASE_URL` (e.g. `http://localhost:8000/v1`), `LLM_MODEL`, `LLM_API_KEY` (may be empty). We will run it with
+  a locally hosted open model (probably Qwen3 or Kimi K2); during development point the same variables at any
+  provider. It should still work, perhaps less well, with another capable model.
+"""
+
 SEM_CHALLENGES = {
-    "S1": dict(folder="sem_resolution_dose", title="GeminiSEM: an image of a given resolution, sampled and dosed right",
+    "S1": dict(eval=EVAL_S1, folder="sem_resolution_dose", title="GeminiSEM: an image of a given resolution, sampled and dosed right",
                body="""Build a tool that, given a target resolution and a high tension, acquires **one image** of the gold-on-carbon
 resolution specimen that
 
@@ -374,7 +468,8 @@ resolution specimen that
 3. **has enough dose**: a gold / carbon contrast-to-noise ratio of at least 5 per pixel (Rose criterion), by choosing
    dwell time and line averaging, without wasting dose and time.
 
-The tool works from images (and the probe-current read-back) only; it may not read the hidden state.
+The tool works from images, the probe-current read-back and the instrument model only; it may not read the hidden
+state (details under [Final evaluation](#final-evaluation)).
 
 | Task | High tension | Target resolution | Store |
 |---|---|---|---|
@@ -389,7 +484,7 @@ seeds and tasks.
 **Example notebook:** [example.ipynb](example.ipynb), on option A (the SEM twin, default) or option B (the
 harness) with the same calls: probe current against probe size (aperture and condenser), a through-focus series,
 stigmation, Nyquist sampling and dose, the score."""),
-    "S2": dict(folder="sem_3d_surface", title="GeminiSEM: 3-D surfaces: all-in-focus height maps (S2) and 3-D models from tilt series (S3)",
+    "S2": dict(eval=EVAL_S23, folder="sem_3d_surface", title="GeminiSEM: 3-D surfaces: all-in-focus height maps (S2) and 3-D models from tilt series (S3)",
                body="""The challenge has two parts. **S2** asks for an image in focus everywhere and a height map from a top view.
 **S3** asks for a full **3-D model** of fully 3-D specimens, from images at several stage tilts and rotations, high
 tensions and detectors. S3 is new; see [below](#s3-a-3-d-model-from-tilt-series).
@@ -592,7 +687,7 @@ ML in Microscopy Hackathon 3 (HU Berlin site) · Christoph Koch, Manish Kumar, M
 
 {C['body']}
 """
-    return head + SEM_SETUP + SEM_API.format(task=task) + SEM_MODEL + SEM_TWIN_API
+    return head + C.get("eval", "") + SEM_SETUP + SEM_API.format(task=task) + SEM_MODEL + SEM_TWIN_API
 
 
 if __name__ == "__main__":
