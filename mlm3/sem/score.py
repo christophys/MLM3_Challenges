@@ -64,6 +64,7 @@ def score_s1(session, task: str = None, allow=False) -> dict:
     from .api import last_truth
     S = _session(session)
     _need_practice(S, allow)
+    t = S.clock_s                                                  # before the scorer's own work
     task = task or S.task
     T = S1_TASKS[task]
     L = last_truth(S.twin, ("material", "clean"))
@@ -78,7 +79,6 @@ def score_s1(session, task: str = None, allow=False) -> dict:
     ok = dict(resolution=res <= T["target_nm"], sampling=T["target_nm"] / 3 <= px <= T["target_nm"] / 2,
               dose=cnr >= 5.0, eht=abs(float(L.get("eht_kv", 0.0)) - T["eht_kv"]) < 1e-3)
     passed = all(ok.values())
-    t = S.clock_s
     return dict(task=task, backend=S.backend, passed=passed, checks=ok, resolution_nm=res, pixel_nm=px, cnr=cnr,
                 time_s=t, score=(1 / (1 + t / 60.0)) if passed else 0.0)
 
@@ -90,6 +90,7 @@ def score_s2(session, height_um: np.ndarray, focus_wd_mm: np.ndarray, task: str 
     from .api import last_truth
     S = _session(session)
     _need_practice(S, allow)
+    t = S.clock_s                                                  # before the scorer's own work
     task = task or S.task
     T = S2_TASKS[task]
     L = last_truth(S.twin, ("wd_true_m",))
@@ -106,7 +107,6 @@ def score_s2(session, height_um: np.ndarray, focus_wd_mm: np.ndarray, task: str 
     d = np.array(S.twin.TwinProbe(list(grid))["d50_m"]) * 1e9
     d_px = np.interp(dfoc, grid, d)
     frac = float(np.mean(d_px <= T["target_nm"]))
-    t = S.clock_s
     ap_um = float(S.twin.Get("AP_APERTURESIZE", 0)[1]) * 1e6
     full_res = ap_um >= 19.5
     out = dict(task=task, backend=S.backend, in_focus_fraction=frac, height_rms_nm=rms_nm, time_s=t, aperture_um=ap_um,
@@ -163,6 +163,7 @@ def score_s3(session, model_path, task: str = None, allow=False, n_samples=200_0
     S = _session(session)
     task = task or S.task
     T = S3_TASKS[task]
+    t = S.clock_s                                                  # before the scorer's own work (S3 truth)
     gt, _ = s3_truth(S, task, allow=allow)
     V, F = scene3d.load_mesh(model_path)
     rec = scene3d.sample_surface(np.asarray(V, float), F, n_samples)
@@ -187,12 +188,11 @@ def score_s3(session, model_path, task: str = None, allow=False, n_samples=200_0
     r = rec + shift
     r = r[(np.abs(r[:, 0]) <= half) & (np.abs(r[:, 1]) <= half)]
     if len(r) == 0:
-        return dict(task=task, backend=S.backend, f_score=0.0, precision=0.0, recall=0.0, time_s=S.clock_s, score=0.0)
+        return dict(task=task, backend=S.backend, f_score=0.0, precision=0.0, recall=0.0, time_s=t, score=0.0)
     d_rg, _ = tree.query(r)
     d_gr, _ = cKDTree(r).query(gt)
     P = float(np.mean(d_rg < tau)); R = float(np.mean(d_gr < tau))
     Fs = 2 * P * R / (P + R) if P + R > 0 else 0.0
-    t = S.clock_s
     return dict(task=task, backend=S.backend, f_score=Fs, precision=P, recall=R, tau_nm=T["tau_nm"],
                 chamfer_nm=float(0.5 * (np.mean(d_rg) + np.mean(d_gr)) * 1e3), offset_um=list(-shift),
                 time_s=t, score=Fs / (1 + t / 1800.0))

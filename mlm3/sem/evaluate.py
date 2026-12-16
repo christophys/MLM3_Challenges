@@ -21,7 +21,9 @@ astigmatism) and no auto functions (``CMD_AUTO_*``, ``CMD_FOCUS_STIG``: focus an
 instrument model (``TwinColumn``, ``AP_TWIN_*`` read-backs) and the alignments (``AP_APERTURE_ALIGN_X/Y``,
 ``AP_STIG_ALIGN_X/Y``) are allowed. The guard catches mistakes; the organisers also read the code.
 
-Every seed runs in its own process, so a crash or a time-out of one seed does not stop the others. An LLM, if the
+Every seed runs in its own process, so a crash or a time-out of one seed does not stop the others; with
+``--fresh-twin`` (option A) every seed also gets a newly started SEM twin, as in the final evaluation. The instrument
+clock stops when the solution returns: saving its result and scoring it do not count. An LLM, if the
 solution uses one, is reached through LLM_BASE_URL, LLM_MODEL and LLM_API_KEY (an OpenAI-compatible endpoint); these
 are passed through unchanged.
 """
@@ -44,7 +46,7 @@ BLOCKED_TWIN = ("TwinTruth", "TwinLastTruth", "TwinSet", "TwinRandomize", "sem",
 BLOCKED_TWIN_S1 = BLOCKED_TWIN + ("TwinProbe",)            # 3.24: the probe with the hidden astigmatism
 BLOCKED_EXEC_S1 = ("CMD_AUTO_", "CMD_FOCUS_STIG")           # 3.24: focus and stigmation from images are the task
 TIME_LIMIT_S = {"S1": 1800.0, "S2": 5400.0, "S3": 5400.0}   # default wall-clock limit per seed
-BLOCKED_SESSION = ("truth", "last_truth", "sem", "_t0")
+BLOCKED_SESSION = ("truth", "last_truth", "sem", "_t0", "stop_clock", "_clock_stopped")
 SCORE_GRACE_S = 900                       # scoring after the solution (the S3 truth, the first time, takes minutes)
 
 
@@ -58,7 +60,7 @@ class _Guarded:
 
     def __getattr__(self, name):
         if name in self._blocked:
-            raise PermissionError("%s.%s is not available during evaluation (no truth on the secret seeds)"
+            raise PermissionError("%s.%s is not available during evaluation (see the README, Final evaluation)"
                                   % (self._what, name))
         return getattr(self._obj, name)
 
@@ -103,6 +105,42 @@ def _fn_name(task):
     return "solve_s1" if task in S1 else "solve_s2" if task in S2 else "solve_s3"
 
 
+def start_twin(port=8300, timeout_s=120):
+    """A fresh SEM twin (EDMORE vendor/sem-twin) on the port; returns the process. Waits until it answers."""
+    import socket
+    import subprocess
+    from .. import edmore
+    sem_dir = Path(edmore.root()) / "vendor" / "sem-twin"
+    p = subprocess.Popen([sys.executable, "-m", "sem_twin", "--no-browser", "--no-workbench", "--api-port", str(port),
+                          "--page-port", str(port + 10)], cwd=str(sem_dir), stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    t0 = time.time()
+    while time.time() - t0 < timeout_s:
+        if p.poll() is not None:
+            raise RuntimeError("the SEM twin did not start (exit code %s)" % p.returncode)
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1.0):
+                time.sleep(1.0)
+                return p
+        except OSError:
+            time.sleep(0.5)
+    p.kill()
+    raise RuntimeError("the SEM twin did not answer on port %d within %d s" % (port, timeout_s))
+
+
+def stop_twin(p):
+    import os
+    import signal
+    try:
+        os.killpg(p.pid, signal.SIGTERM)
+        p.wait(10)
+    except Exception:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except Exception:
+            pass
+
+
 def run_seed(solution, task, seed, backend, out_dir, time_limit_s, allow_secret, queue, stage_errors=False):
     """Child process: open the session, run the solution, score it; put the result on the queue."""
     res = dict(task=task, seed=seed, backend=backend, score=0.0)
@@ -120,8 +158,10 @@ def run_seed(solution, task, seed, backend, out_dir, time_limit_s, allow_secret,
         t0 = time.time()
         if task in S1:
             fn(g)                                            # the last grabbed frame is scored
+            s.stop_clock()                                   # the instrument time ends when the solution returns
         elif task in S2:
             out = fn(g)
+            s.stop_clock()
             for k in ("focus_wd_mm", "height_um"):
                 if k not in (out or {}):
                     raise ValueError("solve_s2 must return a dict with image, focus_wd_mm and height_um")
@@ -130,6 +170,7 @@ def run_seed(solution, task, seed, backend, out_dir, time_limit_s, allow_secret,
         else:
             out_path = out_dir / ("%s_seed%d.ply" % (task, seed))
             fn(g, str(out_path))
+            s.stop_clock()
             if not out_path.exists():
                 cands = [out_path.with_suffix(x) for x in (".obj", ".stl")]
                 out_path = next((c for c in cands if c.exists()), None)
@@ -154,7 +195,7 @@ def run_seed(solution, task, seed, backend, out_dir, time_limit_s, allow_secret,
 
 
 def evaluate(solution, task, seeds, backend="edmore", time_limit_s=None, out_dir="eval_out", allow_secret=False,
-             stage_errors=False):
+             stage_errors=False, fresh_twin=False):
     if time_limit_s is None:
         time_limit_s = TIME_LIMIT_S[task[:2]]
     out_dir = Path(out_dir); out_dir.mkdir(parents=True, exist_ok=True)
@@ -163,6 +204,7 @@ def evaluate(solution, task, seeds, backend="edmore", time_limit_s=None, out_dir
     for seed in seeds:
         if seed >= 1000 and not allow_secret:
             raise SystemExit("seeds >= 1000 are the organisers' (secret) seeds: use practice seeds below 1000")
+        twin_proc = start_twin() if (fresh_twin and backend == "edmore") else None
         q = ctx.Queue()
         p = ctx.Process(target=run_seed, args=(solution, task, seed, backend, out_dir, time_limit_s, allow_secret, q,
                                                    stage_errors))
@@ -191,6 +233,8 @@ def evaluate(solution, task, seeds, backend="edmore", time_limit_s=None, out_dir
                        error="stopped: wall-clock limit (%.0f s)" % time_limit_s if started and not solved
                        else "scoring did not finish" if solved else "the process ended without a result (exit code %s)" % p.exitcode)
         p.join(5)
+        if twin_proc is not None:
+            stop_twin(twin_proc)
         results.append(res)
         line = "%s seed %4d: score %.4f" % (task, seed, res["score"])
         if "wall_s" in res:
@@ -220,9 +264,12 @@ def main(argv=None):
     ap.add_argument("--stage-errors", action="store_true",
                     help="option A: the twin's calibrated stage errors and drift (as in the final evaluation of S1)")
     ap.add_argument("--out", default="eval_out", help="folder for the deliverables and results.json")
+    ap.add_argument("--fresh-twin", action="store_true",
+                    help="option A: start a new SEM twin for every seed (as in the final evaluation); stop any other "
+                         "twin on port 8300 first")
     ap.add_argument("--allow-secret", action="store_true", help=argparse.SUPPRESS)      # organisers
     a = ap.parse_args(argv)
-    evaluate(a.solution, a.task, a.seeds, a.backend, a.time_limit, a.out, a.allow_secret, a.stage_errors)
+    evaluate(a.solution, a.task, a.seeds, a.backend, a.time_limit, a.out, a.allow_secret, a.stage_errors, a.fresh_twin)
 
 
 if __name__ == "__main__":

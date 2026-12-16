@@ -539,9 +539,18 @@ class Session:
     def clock_s(self):
         """Instrument time since the task started: the harness's clock (option B); on the twin (option A) wall time
         with every grabbed frame counted at its scan time instead of the twin's computing time."""
+        if getattr(self, "_clock_stopped", None) is not None:
+            return self._clock_stopped
         if self.backend == "harness":
             return self.sem.clock_s
         return max(0.0, time.time() - self._t0 + self.twin.extra_s)
+
+    def stop_clock(self):
+        """Stop the instrument clock where it stands (the evaluation does this when the solution returns, so that
+        saving its result and scoring it do not count). Returns the time (s)."""
+        self._clock_stopped = None
+        self._clock_stopped = self.clock_s
+        return self._clock_stopped
 
     def goto_region(self, tilt_deg, rot_deg=0.0, z_um=0.0, wd_correction_m=0.0):
         """Put the region's centre under the beam at this tilt and rotation (it moved and rose with the tilt), and

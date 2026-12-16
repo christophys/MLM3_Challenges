@@ -36,7 +36,7 @@ averaged over the seeds). The scoring code is the one in this repository (`mlm3.
 **[evaluate.py](evaluate.py)** (`mlm3/sem/evaluate.py`) runs your solution exactly as we will, on practice seeds:
 
 ```sh
-python sem_resolution_dose/evaluate.py --solution my_team/solution.py --task S1-a --seeds 3 7 12 --stage-errors
+python sem_resolution_dose/evaluate.py --solution my_team/solution.py --task S1-a --seeds 3 7 12 --stage-errors --fresh-twin
 python sem_resolution_dose/evaluate.py --solution my_team/solution.py --task S1-b --seeds 3 --backend harness
 ```
 
@@ -56,8 +56,9 @@ the same state. If it runs cleanly on practice seeds, it will run on the secret 
 **Rules of the run:**
 
 - **Microscope:** option A, the SEM twin, **with its calibrated drift and stage errors on**
-  (`open_session(..., stage_errors=True)`; `--stage-errors` in evaluate.py). Write the tool with the SmartSEM calls,
-  so it also runs on option B and on the real instrument.
+  (`open_session(..., stage_errors=True)`; `--stage-errors` in evaluate.py), **a newly started twin for every seed**
+  (`--fresh-twin`), and EDMORE PR #13 (the truth maps follow the image when the stigmator is not centred). Write the
+  tool with the SmartSEM calls, so it also runs on option B and on the real instrument.
 - **Allowed:** every SmartSEM control and read-back, including the alignments `AP_APERTURE_ALIGN_X/Y` and
   `AP_STIG_ALIGN_X/Y` (aperture alignment and stigmator centring, as on the real GeminiSEM), the probe-current
   read-back `AP_IPROBE`, and the instrument model: `twin.TwinColumn({...})` and the read-backs `AP_TWIN_ALPHA`,
@@ -67,8 +68,11 @@ the same state. If it runs cleanly on practice seeds, it will run on the secret 
   hidden astigmatism and defocus); `TwinSet` / `TwinRandomize`; the auto functions (`CMD_AUTO_FOCUS_FINE`,
   `CMD_AUTO_STIG`, `CMD_FOCUS_STIG`, ...): focusing and correcting astigmatism from images is the task. evaluate.py
   refuses these calls.
-- **Time:** the score counts the instrument time (1 / (1 + t / 60 s)). In addition, each seed has a **wall-clock
-  limit of 30 min** for your tool (`--time-limit 1800`); a seed that runs over scores 0.
+- **Time:** the score counts the instrument time t (1 / (1 + t / 60 s)) from the session's start until your
+  `solve_s1` returns; scoring does not count. On option A, t is wall time with every grabbed frame counted at its
+  scan time, so your program's computing between instrument calls counts, as at the real microscope (option B
+  counts the instrument alone). In addition, each seed has a **wall-clock limit of 30 min** (`--time-limit 1800`); a
+  seed that runs over scores 0.
 - **GPU:** allowed; say what you need. **LLMs:** as in 3.23: no paid cloud services during the evaluation, only an
   OpenAI-compatible endpoint set by `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`, which we point at a locally hosted
   open model.

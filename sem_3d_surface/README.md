@@ -201,7 +201,7 @@ scores as above, averaged over the seeds). The scoring code is the one in this r
 **[evaluate.py](evaluate.py)** (`mlm3/sem/evaluate.py`) runs your solution exactly as we will, on practice seeds:
 
 ```sh
-python sem_3d_surface/evaluate.py --solution my_team/solution.py --task S2-a --seeds 3 7 12
+python sem_3d_surface/evaluate.py --solution my_team/solution.py --task S2-a --seeds 3 7 12 --fresh-twin
 python sem_3d_surface/evaluate.py --solution my_team/solution.py --task S3-d --seeds 3 --backend harness
 ```
 
@@ -226,10 +226,15 @@ practice seeds, it will run on the secret ones.
   SmartSEM calls on `session.twin` (and the instrument models `TwinColumn`, `TwinProbe`), `session.clock_s`,
   `goto_region`, `pivot_mm`, `roi_um`, `task`, `seed`. `truth`, `last_truth`, `TwinTruth`, `TwinLastTruth`,
   `TwinSet`, `TwinRandomize` and the harness's internals (`session.sem`) are refused. Write it with the SmartSEM
-  calls, so it runs unchanged on option A and option B; we evaluate on option A, the SEM twin.
-- **Time:** the scores count the instrument time (1 / (1 + t / 600 s) for S2, 1 / (1 + t / 1800 s) for S3). In
-  addition, each seed has a **wall-clock limit of 1.5 h** for your solution (`--time-limit 5400`); a seed that runs
-  over scores 0.
+  calls, so it runs unchanged on option A and option B; we evaluate on option A, the SEM twin, **a newly started twin
+  for every seed** (`--fresh-twin` in evaluate.py), with EDMORE PR #13 (the truth maps follow the image when the
+  stigmator is not centred).
+- **Time:** the scores count the instrument time t (1 / (1 + t / 600 s) for S2, 1 / (1 + t / 1800 s) for S3)
+  from the session's start until your `solve_s2` / `solve_s3` returns; saving its result and scoring do not count.
+  On option A, t is wall time with every grabbed frame counted at its scan time, so your program's computing
+  between instrument calls counts, as at the real microscope (option B counts the instrument alone). In addition,
+  each seed has a **wall-clock limit of 1.5 h** for your solution (`--time-limit 5400`); a seed that runs over
+  scores 0.
 - **GPU:** allowed. We run on a CUDA GPU at the HU Berlin HPC; say what you need (GPU memory, CUDA and PyTorch
   versions).
 - **LLMs:** no paid cloud services during the evaluation, and the solution must not depend on one particular model.
