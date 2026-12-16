@@ -24,6 +24,12 @@ Tasks. ``prepare`` gives the twin a random, seeded state; ``check`` scores the s
 
 STEM autofocus is planned for the next twin release; its check needs the probe-focus truth over the STEM API.
 
+Positions and regions are in the frame a skill can observe: the stage readout plus the position in the image. The
+stage readout is not exact (hidden stage calibration error, magnification-dependent image offset, as on the real
+instrument), so the check measures the offset of the true start view from the readout at the end of `prepare` and
+grades `positions_nm` and `region_nm` in that frame. Moving the stage adds calibration error, so register your images
+rather than trusting the readout.
+
 Score of a skill: success rate over the seeds ÷ (1 + mean time / 300 s). Generalisation is tested on seeds and, for
 find_particles and raster_count, specimens the factory has not seen. The challenge score is the mean over the tasks;
 a missing skill scores 0.
@@ -83,6 +89,18 @@ def _base(m, sample, seed, mag=None):
     return rng
 
 
+def _frame_offset(m):
+    """Offset (nm) of the true image centre from the stage readout, at the start of a task. The twin, like the
+    real instrument, has a hidden stage-calibration error and a magnification-dependent image offset, so the stage
+    readout is not where the image is. A skill can only work in the frame it sees (stage readout + position in the
+    image), so the check converts the ground truth into that frame with this offset."""
+    from autoscript_tem_microscope_client.enumerations import CameraType
+    m.acquisition.acquire_camera_image(CameraType.BM_CETA, 256, 0.05)
+    cx, cy = json.loads(_cfg(m).get_value("twin.mtruth"))["last"]["centre_nm"]
+    p = m.specimen.stage.position
+    return float(cx) - p.x * 1e9, float(cy) - p.y * 1e9
+
+
 def prepare(m, task, seed):
     """Random, seeded start for a task; returns (params for the skill, private truth for the check)."""
     if task == "tem_autofocus":
@@ -104,11 +122,11 @@ def prepare(m, task, seed):
         lo = float(rng.choice([10, 20, 40])); size = [lo, lo * 3]
         aspect = [1.0, 1.6] if rng.uniform() < 0.5 else [3.0, 50.0]
         p = m.specimen.stage.position
-        return {"size_nm": size, "aspect": aspect}, {"centre_nm": (p.x * 1e9, p.y * 1e9)}
+        return {"size_nm": size, "aspect": aspect}, {"centre_nm": (p.x * 1e9, p.y * 1e9), "offset_nm": _frame_offset(m)}
     if task == "raster_count":
         rng = _base(m, "Au_on_holey_carbon", seed, 20_000)
         x0, y0 = rng.uniform(-3000, 1000, 2)
-        return {"region_nm": [x0, y0, x0 + 2000.0, y0 + 2000.0]}, {}
+        return {"region_nm": [x0, y0, x0 + 2000.0, y0 + 2000.0]}, {"offset_nm": _frame_offset(m)}
     raise KeyError(task)
 
 
@@ -135,11 +153,13 @@ def check(m, task, params, truth, result):
         e = metrics(m)["c2Aperture"]
         return e < 0.01, {"start": truth["start"], "end": e}
     if task == "find_particles":
+        ox, oy = truth.get("offset_nm", (0.0, 0.0))             # positions are graded in the skill's frame
         cx, cy = truth["centre_nm"]
+        cx, cy = cx + ox, cy + oy                               # the true centre of the start view
         ps = [p for p in _particles("MgO_Au_ZnO_powder", cx - 3000, cy - 3000, cx + 3000, cy + 3000)
               if params["size_nm"][0] <= p["equivalent_diameter_nm"] <= params["size_nm"][1]
               and params["aspect"][0] <= _aspect(p) <= params["aspect"][1]]
-        found = [tuple(v) for v in (result or {}).get("positions_nm", [])]
+        found = [(float(v[0]) + ox, float(v[1]) + oy) for v in (result or {}).get("positions_nm", [])]
         used, tp = set(), 0
         for x, y in found:
             for i, p in enumerate(ps):
@@ -151,7 +171,9 @@ def check(m, task, params, truth, result):
         f1 = 2 * prec * rec / (prec + rec) if prec + rec else 0.0
         return f1 >= 0.6, {"true": len(ps), "found": len(found), "matched": tp, "f1": f1}
     if task == "raster_count":
-        n_true = len(_particles("Au_on_holey_carbon", *params["region_nm"]))
+        ox, oy = truth.get("offset_nm", (0.0, 0.0))             # the region is given in the skill's frame
+        x0, y0, x1, y1 = params["region_nm"]
+        n_true = len(_particles("Au_on_holey_carbon", x0 + ox, y0 + oy, x1 + ox, y1 + oy))
         n = int((result or {}).get("count", -1))
         err = abs(n - n_true) / max(n_true, 1)
         return err <= 0.15, {"true": n_true, "count": n, "relative_error": err}

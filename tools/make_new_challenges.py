@@ -1078,6 +1078,12 @@ scipy, scikit-image). No LLM, no network, no twin-only `twin.*` calls.
 
 STEM autofocus will be added with the twin's STEM focus truth.
 
+Positions and regions are in the frame a skill can observe: the stage readout plus the position in the image. The
+stage readout is not exact (hidden stage calibration error, magnification-dependent image offset, as on the real
+instrument), so the check measures the offset of the true start view from the readout at the end of `prepare` and
+grades `positions_nm` and `region_nm` in that frame. Moving the stage adds calibration error, so register your images
+rather than trusting the readout.
+
 **Score** per skill: success rate over **3 unseen seeds** ÷ (1 + mean run time / 300 s); the challenge score is the
 mean over the tasks (a missing skill scores 0). The organisers run the bench on 3 seeds the factory never saw, so a
 skill must adapt to its starting state at run time rather than rely on values that fit the development seeds; check
