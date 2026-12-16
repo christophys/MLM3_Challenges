@@ -1070,13 +1070,20 @@ scipy, scikit-image). No LLM, no network, no twin-only `twin.*` calls.
 
 | task | start (seeded) | the skill | success |
 |---|---|---|---|
-| `tem_autofocus` | 0.5-3 µm defocus, 200 kx, Au on holey carbon | focuses the objective | abs(defocus) < 50 nm |
-| `eucentric_height` | hidden eucentric-height error | sets stage Z | abs(error) < 0.5 µm |
+| `tem_autofocus` | 0.5-3 µm defocus either way (readback 0 at the start), 200 kx, Au on holey carbon | focuses the objective | abs(defocus) < 50 nm |
+| `eucentric_height` | hidden eucentric-height error of 5-15 µm, either sign | sets stage Z | abs(error) < 0.5 µm |
 | `center_c2_aperture` | C2 aperture off centre | centres it | misalignment metric < 0.01 |
 | `find_particles` | `size_nm` [min, max], `aspect` [min, max] (round particles vs needles); MgO/Au/ZnO powder | returns `{"positions_nm": [[x, y], ...]}` within 3 µm of the start | F1 ≥ 0.6 |
 | `raster_count` | `region_nm` [x0, y0, x1, y1] (2 × 2 µm); Au on holey carbon | tiles the region with images, stitches and counts the particles | count error ≤ 15 % |
 
 STEM autofocus will be added with the twin's STEM focus truth.
+
+**Start state.** `prepare(m, task, seed)` gives the same start for a seed whatever ran before: stage at the seeded x,
+y with z = 0 and no tilt, the hidden stage-calibration offset cleared, beam controls (intensity, spot size, beam and
+image shift, beam tilt) at the twin's defaults, the seed's column misalignment at the level "slight" (the eucentric-
+height and C2-aperture tasks with their own larger errors), and the objective focused on the eucentric plane. The
+defocus readback (`optics.focusing.tem.defocus`) reads 0 at the start of every task: as on a real microscope its zero
+is arbitrary, so it tells nothing about where true focus is; use it for relative steps only.
 
 Positions and regions are in the frame a skill can observe: the stage readout plus the position in the image. The
 stage readout is not exact (hidden stage calibration error, magnification-dependent image offset, as on the real

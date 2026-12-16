@@ -16,13 +16,20 @@ Tasks. ``prepare`` gives the twin a random, seeded state; ``check`` scores the s
 
 | task | the skill gets | the skill must | success |
 |---|---|---|---|
-| tem_autofocus | defocus of 0.5-3 µm either way, 200 kx, Au on holey carbon | bring the objective to focus | abs(defocus) < 50 nm |
-| eucentric_height | hidden eucentric-height error of 2-15 µm | set stage Z to the eucentric height | abs(error) < 0.5 µm |
+| tem_autofocus | defocus of 0.5-3 µm either way (readback 0 at the start), 200 kx, Au on holey carbon | bring the objective to focus | abs(defocus) < 50 nm |
+| eucentric_height | hidden eucentric-height error of 5-15 µm, either sign | set stage Z to the eucentric height | abs(error) < 0.5 µm |
 | center_c2_aperture | C2 aperture off centre | centre it (TEM, beam spread and converged) | misalignment metric < 0.01 |
 | find_particles | params: size_nm [min, max], aspect [min, max]; MgO/Au/ZnO powder | return {"positions_nm": [[x, y], ...]} of matching particles within 3 µm of the start | F1 >= 0.6 (match within 0.5 × size) |
 | raster_count | params: region_nm [x0, y0, x1, y1] (about 2 × 2 µm); Au on holey carbon | tile the region with images, stitch, count the particles | abs(count error) <= 15 % |
 
 STEM autofocus is planned for the next twin release; its check needs the probe-focus truth over the STEM API.
+
+Start state: `prepare(m, task, seed)` gives the same start for a seed whatever ran before: stage at the seeded x, y
+with z = 0 and no tilt, the hidden stage-calibration offset cleared, beam controls (intensity, spot size, beam and
+image shift, beam tilt) at the twin's defaults, the seed's column misalignment at the level "slight" (the eucentric-
+height and C2-aperture tasks with their own larger errors), and the objective focused on the eucentric plane. The
+defocus readback (`optics.focusing.tem.defocus`) reads 0 at the start of every task: as on a real microscope its zero
+is arbitrary, so it tells nothing about where true focus is; use it for relative steps only.
 
 Positions and regions are in the frame a skill can observe: the stage readout plus the position in the image. The
 stage readout is not exact (hidden stage calibration error, magnification-dependent image offset, as on the real
@@ -72,7 +79,32 @@ def metrics(m):
     return json.loads(_cfg(m).get_value("twin.metrics"))
 
 
-def _base(m, sample, seed, mag=None):
+DEFAULT_CONTROLS = {"intensity": 0.457138, "spot_size_index": 3}         # the twin's start-up values
+START_LEVEL = {"tem_autofocus": {}, "eucentric_height": {"z0": 0.33}, "center_c2_aperture": {"ap": 1.0},
+               "find_particles": {}, "raster_count": {}}
+
+
+def _reset_column(m, seed, level_params):
+    """The same start for a seed whatever ran before: beam controls back to the twin's defaults, the seed's column
+    (twin.randomize: its hidden misalignment, drift and hysteresis), then the misalignment level "slight" (errors a
+    fixed fraction of the seed's draw, measured from the controls as they now stand) with the task's own errors
+    (eucentric height: 1/3 of the draw, 5-15 um; C2 aperture: the full draw); the objective focused on the
+    eucentric plane, the defocus readback 0 there."""
+    from autoscript_tem_microscope_client.structures import Point
+    o = m.optics
+    o.intensity = DEFAULT_CONTROLS["intensity"]
+    o.spot_size_index = DEFAULT_CONTROLS["spot_size_index"]
+    for k in ("beam_shift", "beam_tilt", "image_shift"):
+        setattr(o.deflectors, k, Point(0.0, 0.0))
+    cfg = _cfg(m)
+    cfg.get_value("twin.randomize=%d" % seed)
+    cfg.get_value("twin.state=" + json.dumps({"level": "slight", "mis": level_params}))
+    f, mt = o.focusing.tem, metrics(m)                  # objective focused on the eucentric plane, readback 0 there
+    f.defocus = f.defocus + (mt["eucentricZ_um"] * 1e3 - mt["defocus_nm"]) * 1e-9
+    f.reset_defocus()
+
+
+def _base(m, sample, seed, mag=None, task=None):
     from autoscript_tem_microscope_client.structures import StagePosition
     cfg = _cfg(m)
     cfg.get_value("twin.holder=in")
@@ -82,10 +114,13 @@ def _base(m, sample, seed, mag=None):
     cfg.get_value("twin.msample=" + sample)
     m.vacuum.column_valves.open(); m.optics.unblank()
     rng = np.random.default_rng(seed)
-    m.specimen.stage.absolute_move(StagePosition(x=rng.uniform(-2e-6, 2e-6), y=rng.uniform(-2e-6, 2e-6), a=0.0, b=0.0))
+    m.specimen.stage.absolute_move(StagePosition(x=rng.uniform(-2e-6, 2e-6), y=rng.uniform(-2e-6, 2e-6), z=0.0,
+                                                 a=0.0, b=0.0))
+    cfg.get_value("twin.state=" + json.dumps({"calStage": {"x": 0.0, "y": 0.0}}))   # no stage error from earlier moves
     if mag:
         mags = list(m.optics.magnification.available_values)
         m.optics.magnification.value = min(mags, key=lambda v: abs(math.log(v.nominal / mag)))
+    _reset_column(m, seed, START_LEVEL.get(task, {}))
     return rng
 
 
@@ -104,27 +139,27 @@ def _frame_offset(m):
 def prepare(m, task, seed):
     """Random, seeded start for a task; returns (params for the skill, private truth for the check)."""
     if task == "tem_autofocus":
-        rng = _base(m, "Au_on_holey_carbon", seed, 200_000)
-        m.optics.focusing.tem.defocus = 0.0
+        rng = _base(m, "Au_on_holey_carbon", seed, 200_000, task)
+        f = m.optics.focusing.tem
+        f.defocus = 0.0
         df0 = metrics(m)["defocus_nm"]
-        m.optics.focusing.tem.defocus = (-df0 + rng.uniform(500, 3000) * rng.choice([-1, 1])) * 1e-9
+        f.defocus = (-df0 + rng.uniform(500, 3000) * rng.choice([-1, 1])) * 1e-9
+        f.reset_defocus()              # the readback reads 0 at the start: its zero says nothing about true focus
         return {}, {}
     if task == "eucentric_height":
-        _base(m, "Au_on_holey_carbon", seed, 100_000)
-        _cfg(m).get_value("twin.randomize=%d" % seed)
+        _base(m, "Au_on_holey_carbon", seed, 100_000, task)
         return {}, {"start_um": metrics(m)["eucentricZ_um"]}
     if task == "center_c2_aperture":
-        _base(m, "Au_on_holey_carbon", seed, 20_000)
-        _cfg(m).get_value("twin.randomize=%d" % seed)
+        _base(m, "Au_on_holey_carbon", seed, 20_000, task)
         return {}, {"start": metrics(m)["c2Aperture"]}
     if task == "find_particles":
-        rng = _base(m, "MgO_Au_ZnO_powder", seed, 20_000)
+        rng = _base(m, "MgO_Au_ZnO_powder", seed, 20_000, task)
         lo = float(rng.choice([10, 20, 40])); size = [lo, lo * 3]
         aspect = [1.0, 1.6] if rng.uniform() < 0.5 else [3.0, 50.0]
         p = m.specimen.stage.position
         return {"size_nm": size, "aspect": aspect}, {"centre_nm": (p.x * 1e9, p.y * 1e9), "offset_nm": _frame_offset(m)}
     if task == "raster_count":
-        rng = _base(m, "Au_on_holey_carbon", seed, 20_000)
+        rng = _base(m, "Au_on_holey_carbon", seed, 20_000, task)
         x0, y0 = rng.uniform(-3000, 1000, 2)
         return {"region_nm": [x0, y0, x0 + 2000.0, y0 + 2000.0]}, {"offset_nm": _frame_offset(m)}
     raise KeyError(task)
