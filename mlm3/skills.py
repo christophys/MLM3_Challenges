@@ -85,20 +85,27 @@ START_LEVEL = {"tem_autofocus": {}, "eucentric_height": {"z0": 0.33}, "center_c2
 
 
 _CALSTAGE_WARNED = []
+# find_particles and raster_count grade positions in the stage-readback frame of the start. The twin's stage moves the
+# picture only ~0.84 of each x/y move (as the Talos stage did) while the readback shows the request, so a skill that
+# searches with stage moves would be off by 0.3-2 um, far beyond the 10-60 nm matching tolerance (and the particles
+# are too dense for a wider one). These two tasks therefore run with exact stage moves (EDMORE twin.state stageErrors).
+EXACT_STAGE_TASKS = ("find_particles", "raster_count")
 
 
-def _check_calstage(reply):
+def _check_calstage(reply, task=None):
     """An EDMORE TEM twin without the calStage reset (EDMORE PR #12) ignores it: the stage-calibration offset built up
     by earlier moves stays, so a seed's regions depend on what ran before. Warn once."""
     try:
-        ok = "calStage" in json.loads(reply)
+        r = json.loads(reply)
+        ok = "calStage" in r and (task not in EXACT_STAGE_TASKS or "stageErrors" in r)
     except (TypeError, ValueError):
         ok = False
     if not ok and not _CALSTAGE_WARNED:
         _CALSTAGE_WARNED.append(True)
         import warnings
-        warnings.warn("this TEM twin ignores the stage-calibration reset (EDMORE without PR #12): a seed's start "
-                      "depends on what ran before. Update EDMORE, or restart the twin before each task.", stacklevel=3)
+        warnings.warn("this TEM twin ignores the stage-calibration reset or the exact-stage switch (EDMORE older than "
+                      "17 Dec 2026): a seed's start depends on what ran before, and find_particles / raster_count see "
+                      "stage errors. Update EDMORE main.", stacklevel=3)
 
 
 def _reset_column(m, seed, level_params):
@@ -135,8 +142,10 @@ def _base(m, sample, seed, mag=None, task=None):
     rng = np.random.default_rng(seed)
     m.specimen.stage.absolute_move(StagePosition(x=rng.uniform(-2e-6, 2e-6), y=rng.uniform(-2e-6, 2e-6), z=0.0,
                                                  a=0.0, b=0.0))
-    reply = cfg.get_value("twin.state=" + json.dumps({"calStage": {"x": 0.0, "y": 0.0}}))   # no stage error from
-    _check_calstage(reply)                                                                   # earlier moves
+    # no stage error from earlier moves; exact stage moves in the tasks graded in the stage-readback frame
+    reply = cfg.get_value("twin.state=" + json.dumps({"calStage": {"x": 0.0, "y": 0.0},
+                                                      "stageErrors": task not in EXACT_STAGE_TASKS}))
+    _check_calstage(reply, task)
     if mag:
         mags = list(m.optics.magnification.available_values)
         m.optics.magnification.value = min(mags, key=lambda v: abs(math.log(v.nominal / mag)))

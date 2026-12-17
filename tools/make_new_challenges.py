@@ -1099,8 +1099,10 @@ is arbitrary, so it tells nothing about where true focus is; use it for relative
 Positions and regions are in the frame a skill can observe: the stage readout plus the position in the image. The
 stage readout is not exact (hidden stage calibration error, magnification-dependent image offset, as on the real
 instrument), so the check measures the offset of the true start view from the readout at the end of `prepare` and
-grades `positions_nm` and `region_nm` in that frame. Moving the stage adds calibration error, so register your images
-rather than trusting the readout.
+grades `positions_nm` and `region_nm` in that frame. In `find_particles` and `raster_count` the stage moves exactly
+(no backlash, no move-scale error; `prepare` sets this), so the readout stays in that frame while a skill searches or
+tiles. In the other tasks the stage moves as the Talos stage did: a move shifts the picture only part of the way,
+with backlash on reversals, so register your images rather than trusting the readout.
 
 **Score** per skill: success rate over **3 unseen seeds** ÷ (1 + mean run time / 300 s); the challenge score is the
 mean over the tasks (a missing skill scores 0). The organisers run the bench on 3 seeds the factory never saw, so a
