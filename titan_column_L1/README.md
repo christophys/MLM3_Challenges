@@ -122,6 +122,21 @@ scores about 0.4. The identifiability map is compared with the organisers' Cram�
 Prior σ: positions 2 mm, field half-widths 15 %, lens gains 5 %, deflector gains 10 %, coil rotations 5°, hysteresis
 0.2 % (cut at 2.5σ).
 
+**Environment of the final runs.** Hand in a Git repository (or a zip of it) with `solve.py` in its root: the same
+`solve.py` is run for every level you enter (say which in your README; branch on `--level` if your method differs per
+level), from the repository root.
+
+- **Python 3.12**, a fresh virtual environment per team; the runs have no internet access.
+- **Preinstalled:** EDMORE main as of the evaluation day and MLM3_Challenges main, both importable, so the column
+  client works as in the template (`mlm3.column_oracle.client` or `tem_twin3.column_oracle.client`), with their
+  dependencies (numpy among them). The oracle server runs in its own process, started by the organisers with the
+  secret seed, the budget and the time limit; your program talks to it over HTTP only. Do not bundle your own copy of
+  EDMORE or of the oracle.
+- **`requirements.txt`** (or `environment.yml`), if present, is installed with pip into that environment before the
+  runs. Pin versions, but not numpy or other packages EDMORE uses to versions it cannot work with. Nothing is
+  installed or downloaded during a run: model weights or data files go in the repository or come from an install
+  step that runs beforehand (describe it in your README).
+
 ## The TEM twin in EDMORE: samples, positions, high magnification, full simulation
 
 The oracle images one calibration specimen through a column you control element by element. The TEM twin (Titan 300
